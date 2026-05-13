@@ -1,0 +1,89 @@
+@import '@fontsource/plus-jakarta-sans/400.css';
+@import '@fontsource/plus-jakarta-sans/500.css';
+@import '@fontsource/plus-jakarta-sans/600.css';
+@import '@fontsource/plus-jakarta-sans/700.css';
+@import 'tailwindcss';
+@config "../tailwind.config.js";
+
+@layer base {
+  html {
+    @apply font-sans text-ink antialiased;
+  }
+  body {
+    @apply m-0 min-h-dvh;
+    background-color: #f1f5f9;
+    background-image:
+      radial-gradient(1100px 620px at 8% -8%, rgba(37, 99, 235, 0.14), transparent 55%),
+      radial-gradient(900px 520px at 98% 4%, rgba(30, 64, 175, 0.11), transparent 50%),
+      radial-gradient(800px 500px at 50% 105%, rgba(100, 116, 139, 0.08), transparent 58%),
+      linear-gradient(168deg, #f8fafc 0%, #eef2f7 45%, #e8edf4 100%);
+    background-attachment: fixed;
+  }
+  #root {
+    @apply min-h-dvh;
+  }
+}
+
+@layer components {
+  .app-card {
+    @apply relative overflow-hidden rounded-2xl border border-white/60 bg-white/65 shadow-card ring-1 ring-slate-900/[0.035] backdrop-blur-md backdrop-saturate-150 transition-shadow duration-300 hover:shadow-lift-sm;
+  }
+  .app-table-shell {
+    @apply relative overflow-hidden rounded-xl border border-slate-200/80 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-slate-900/[0.04];
+  }
+  .app-glass-panel {
+    @apply relative overflow-hidden rounded-2xl border border-white/55 bg-white/55 shadow-card ring-1 ring-slate-900/[0.04] backdrop-blur-xl backdrop-saturate-150;
+  }
+  .app-glass-inset {
+    @apply rounded-xl border border-white/50 bg-white/40 px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] backdrop-blur-sm ring-1 ring-slate-900/[0.025];
+  }
+  .app-input {
+    @apply w-full rounded-xl border border-white/60 bg-white/75 px-3.5 py-2.5 text-sm text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] outline-none ring-brand/15 backdrop-blur-sm transition placeholder:text-muted focus:border-brand/70 focus:shadow-[0_0_0_3px_rgba(37,99,235,0.12)] focus:ring-0;
+  }
+  .app-label {
+    @apply mb-1.5 block text-[11px] font-bold uppercase tracking-[0.14em] text-muted;
+  }
+  .app-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold tracking-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50;
+  }
+  .app-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-brand/20 bg-gradient-to-br from-brand via-brand to-brand-deep px-4 py-2.5 text-sm font-semibold tracking-tight text-white shadow-md shadow-brand/20 transition hover:-translate-y-0.5 hover:shadow-glow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 active:translate-y-0 disabled:pointer-events-none disabled:opacity-50;
+  }
+  .app-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-white/60 bg-white/60 px-4 py-2.5 text-sm font-semibold tracking-tight text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-sm transition hover:border-white/80 hover:bg-white/85 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50;
+  }
+  .app-btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-red-600/20 bg-gradient-to-br from-danger to-red-700 px-4 py-2.5 text-sm font-semibold tracking-tight text-white shadow-md shadow-red-500/15 transition hover:-translate-y-0.5 hover:brightness-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 active:translate-y-0 disabled:pointer-events-none disabled:opacity-50;
+  }
+  .app-btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-transparent bg-transparent px-4 py-2.5 text-sm font-semibold tracking-tight text-muted transition hover:border-white/50 hover:bg-white/50 hover:text-brand-deep hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50;
+  }
+
+  /*
+   * Sidebar menu: use overlay scroll where supported so no gutter when idle.
+   * Parent uses CSS grid `minmax(0,1fr)` so the nav does not get a spurious flex overflow.
+   */
+  .sidebar-menu-scroll {
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.22) transparent;
+  }
+  @supports (overflow: overlay) {
+    .sidebar-menu-scroll {
+      overflow-y: overlay;
+    }
+  }
+  .sidebar-menu-scroll::-webkit-scrollbar {
+    width: 4px;
+  }
+  .sidebar-menu-scroll::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: rgba(100, 116, 139, 0.28);
+  }
+  .sidebar-menu-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .sidebar-menu-scroll:hover::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.45);
+  }
+}
