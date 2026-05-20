@@ -211,7 +211,6 @@ export function EditProduct() {
                   onChange={(e) => setForm({ ...form, phoneCondition: e.target.value })}
                 >
                   <option value="new">New</option>
-                  <option value="second_hand">Second hand</option>
                 </select>
               </label>
             ) : null}

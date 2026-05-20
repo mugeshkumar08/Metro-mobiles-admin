@@ -20,11 +20,8 @@ import {
   createServiceBillingIncome,
   deleteServiceIncome,
   deleteTransaction,
-  getBalanceAdjustments,
-  getCashAndOnlineBalance,
   getSalesCashOnlineIn,
   getServiceCashOnlineIn,
-  getWorkspaceLedgerCashOnline,
   listBrands,
   listCategories,
   listServiceIncomes,
@@ -32,7 +29,6 @@ import {
   recordServiceIncomePayment,
   recordTransactionPayment,
   listTransactions,
-  setBalanceAdjustments,
   updateServiceIncome,
   updateTransaction,
 } from '../lib/store'
@@ -51,7 +47,6 @@ function emptyMobileLine() {
 const mobileLineKindMap = {
   accessories: { categoryId: 'cat_accessories', phoneCondition: 'new' },
   new_phone: { categoryId: 'cat_phones', phoneCondition: 'new' },
-  second_hand_phone: { categoryId: 'cat_phones', phoneCondition: 'second_hand' },
 }
 
 function formatWhen(iso) {
@@ -141,18 +136,7 @@ export function ServiceIncome() {
     void snap
     return getServiceCashOnlineIn()
   }, [snap])
-  const ledger = useMemo(() => {
-    void snap
-    return getWorkspaceLedgerCashOnline()
-  }, [snap])
-  const adjustments = useMemo(() => {
-    void snap
-    return getBalanceAdjustments()
-  }, [snap])
-  const balance = useMemo(() => {
-    void snap
-    return getCashAndOnlineBalance()
-  }, [snap])
+
 
   const productById = useMemo(() => {
     void snap
@@ -170,11 +154,7 @@ export function ServiceIncome() {
   const [saleDetail, setSaleDetail] = useState(null)
   const [serviceDetail, setServiceDetail] = useState(null)
 
-  const [adjustOpen, setAdjustOpen] = useState(false)
-  const [adjCash, setAdjCash] = useState('0')
-  const [adjOnline, setAdjOnline] = useState('0')
-  const [adjNote, setAdjNote] = useState('')
-  const [adjBusy, setAdjBusy] = useState(false)
+
 
   const [saleSortKey, setSaleSortKey] = useState('at')
   const [saleSortDir, setSaleSortDir] = useState('desc')
@@ -189,6 +169,7 @@ export function ServiceIncome() {
   const [salesFrom, setSalesFrom] = useState('')
   const [salesTo, setSalesTo] = useState('')
   const [salesBrand, setSalesBrand] = useState('')
+  const [salesCategory, setSalesCategory] = useState('')
   const [salesPaymentStatus, setSalesPaymentStatus] = useState('')
   const [salesPage, setSalesPage] = useState(1)
 
@@ -219,7 +200,6 @@ export function ServiceIncome() {
   const [newMobileCustomerAddress, setNewMobileCustomerAddress] = useState('')
   const [newMobileLines, setNewMobileLines] = useState([emptyMobileLine()])
   const [newMobileDiscount, setNewMobileDiscount] = useState('0')
-  const [newMobileExchange, setNewMobileExchange] = useState('0')
   const [newMobileCash, setNewMobileCash] = useState('0')
   const [newMobileOnline, setNewMobileOnline] = useState('0')
   const [newMobileEmi, setNewMobileEmi] = useState('0')
@@ -237,15 +217,16 @@ export function ServiceIncome() {
   const [newServiceCustomerPhone, setNewServiceCustomerPhone] = useState('')
   const [newServiceCustomerAddress, setNewServiceCustomerAddress] = useState('')
 
+  const allCategories = useMemo(() => {
+    void snap
+    return listCategories({ status: 'active' })
+  }, [snap])
+
   const allBrands = useMemo(() => {
     void snap
     return listBrands({ status: 'active' })
   }, [snap])
 
-  const adjPreview = {
-    cash: ledger.cash + parseAmt(adjCash),
-    online: ledger.online + parseAmt(adjOnline),
-  }
 
   const salesFiltered = useMemo(() => {
     let rows = allSales
@@ -265,13 +246,39 @@ export function ServiceIncome() {
       })
     }
     if (salesBrand) {
-      rows = rows.filter((t) => t.brandId === salesBrand)
+      rows = rows.filter((t) => {
+        if (t.brandId === salesBrand) return true
+        if (t.invoiceLinesJson) {
+          try {
+            const lines = JSON.parse(t.invoiceLinesJson)
+            return lines.some((l) => {
+              const p = productById[l.productId]
+              return p?.brandId === salesBrand
+            })
+          } catch {
+            return false
+          }
+        }
+        return false
+      })
+    }
+    if (salesCategory) {
+      rows = rows.filter((t) => {
+        if (t.categoryId === salesCategory) return true
+        if (t.invoiceLinesJson) {
+          try {
+            const lines = JSON.parse(t.invoiceLinesJson)
+            return lines.some(l => l.categoryId === salesCategory)
+          } catch { return false }
+        }
+        return false
+      })
     }
     rows = rows.filter((t) => inDateRange(t.at, salesFrom, salesTo))
     if (salesPaymentStatus === 'pending') rows = rows.filter((t) => saleRemainingAmount(t) > 0)
     if (salesPaymentStatus === 'paid') rows = rows.filter((t) => saleRemainingAmount(t) <= 0)
     return rows
-  }, [allSales, salesQ, salesBrand, salesFrom, salesTo, salesPaymentStatus, productById])
+  }, [allSales, salesQ, salesBrand, salesCategory, salesFrom, salesTo, salesPaymentStatus, productById])
 
   const sortedSales = useMemo(() => {
     const dir = saleSortDir === 'asc' ? 1 : -1
@@ -336,7 +343,7 @@ export function ServiceIncome() {
 
   useEffect(() => {
     setSalesPage(1)
-  }, [salesQ, salesFrom, salesTo, salesBrand, salesPaymentStatus])
+  }, [salesQ, salesFrom, salesTo, salesBrand, salesCategory, salesPaymentStatus])
   useEffect(() => {
     setServicePage(1)
   }, [serviceQ, serviceFrom, serviceTo, servicePaymentStatus])
@@ -371,6 +378,19 @@ export function ServiceIncome() {
             {productById[r.productId]?.name || r.title || '—'}
           </span>
         ),
+      },
+      {
+        key: 'categoryId',
+        header: 'Category',
+        render: (r) => {
+          const catId = r.categoryId || (r.invoiceLinesJson ? (() => {
+            try {
+              const lines = JSON.parse(r.invoiceLinesJson)
+              return lines[0]?.categoryId
+            } catch { return '' }
+          })() : '')
+          return categoryById[catId]?.name || '—'
+        }
       },
       { key: 'sku', header: 'SKU', render: (r) => productById[r.productId]?.sku || '—' },
       {
@@ -471,26 +491,6 @@ export function ServiceIncome() {
     [],
   )
 
-  function openAdjust() {
-    const a = getBalanceAdjustments()
-    setAdjCash(String(a.cash))
-    setAdjOnline(String(a.online))
-    setAdjNote(a.note || '')
-    setAdjustOpen(true)
-  }
-
-  function onSaveAdjust() {
-    setAdjBusy(true)
-    try {
-      setBalanceAdjustments({ cash: parseAmt(adjCash), online: parseAmt(adjOnline), note: adjNote })
-      toast.success('Workspace balances updated')
-      setAdjustOpen(false)
-    } catch (err) {
-      toast.error(err?.message || 'Could not save')
-    } finally {
-      setAdjBusy(false)
-    }
-  }
 
   function runSaleInvoice(t, mode) {
     const bill = getSaleBillDisplay(t)
@@ -667,8 +667,7 @@ export function ServiceIncome() {
   const mobileBeforeDiscount = mobileSubtotal + mobileGstAmount
   const mobileDiscountApplied = Math.max(0, Math.min(parseAmt(newMobileDiscount), mobileBeforeDiscount))
   const mobileAfterDiscount = Math.max(0, mobileBeforeDiscount - mobileDiscountApplied)
-  const mobileExchangeApplied = Math.max(0, Math.min(parseAmt(newMobileExchange), mobileAfterDiscount))
-  const mobileGrandTotal = Math.max(0, mobileAfterDiscount - mobileExchangeApplied)
+  const mobileGrandTotal = Math.max(0, mobileAfterDiscount)
 
   function resetNewMobile() {
     setNewMobileCustomerName('')
@@ -676,7 +675,6 @@ export function ServiceIncome() {
     setNewMobileCustomerAddress('')
     setNewMobileLines([emptyMobileLine()])
     setNewMobileDiscount('0')
-    setNewMobileExchange('0')
     setNewMobileCash('0')
     setNewMobileOnline('0')
     setNewMobileEmi('0')
@@ -697,7 +695,6 @@ export function ServiceIncome() {
         lines,
         discountAmount: parseAmt(newMobileDiscount),
         gstRate: 18,
-        exchangeCredit: parseAmt(newMobileExchange),
         paidCash: parseAmt(newMobileCash),
         paidOnline: parseAmt(newMobileOnline),
         paidEmi: parseAmt(newMobileEmi),
@@ -792,47 +789,13 @@ export function ServiceIncome() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="app-glass-panel flex flex-col justify-between rounded-2xl border border-white/50 p-4 shadow-lift-sm sm:min-h-[7.5rem]">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">Workspace cash (total)</div>
-            <p className="mt-0.5 text-xs text-muted">After supplier & expense payments, with optional correction</p>
-            <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-900">{formatInr(balance.cash)}</div>
-            {(adjustments.cash !== 0 || adjustments.online !== 0) && (
-              <div className="mt-1 text-xs text-muted">
-                Ledger {formatInr(ledger.cash)} + correction {formatInr(adjustments.cash)}
-              </div>
-            )}
-          </div>
-          <div className="mt-3">
-            <button type="button" className="app-btn-secondary text-sm" onClick={openAdjust}>
-              Edit cash & online correction
-            </button>
-          </div>
-        </div>
-        <div className="app-glass-panel rounded-2xl border border-white/50 p-4 shadow-lift-sm sm:min-h-[7.5rem]">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">Workspace online (total)</div>
-            <p className="mt-0.5 text-xs text-muted">Use the button on the left to adjust the correction for both.</p>
-            <div className="mt-1 text-2xl font-bold tabular-nums text-sky-900">{formatInr(balance.online)}</div>
-            {(adjustments.cash !== 0 || adjustments.online !== 0) && (
-              <div className="mt-1 text-xs text-muted">
-                Ledger {formatInr(ledger.online)} + correction {formatInr(adjustments.online)}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      {adjustments.note ? (
-        <p className="text-sm text-muted">
-          <span className="font-semibold text-ink/80">Correction note: </span>
-          {adjustments.note}
-        </p>
-      ) : null}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <Link to="/service-income/drafts" className="app-btn-secondary">
           Drafts
+        </Link>
+        <Link to="/service-income/new-accessory" className="app-btn-secondary">
+          New accessory bill
         </Link>
         <Link to="/service-income/new-mobile" className="app-btn-secondary">
           New sales bill
@@ -900,14 +863,12 @@ export function ServiceIncome() {
                   <span className="app-label">To date</span>
                   <input className="app-input" type="date" value={salesTo} onChange={(e) => setSalesTo(e.target.value)} />
                 </label>
-                <label className="block sm:col-span-2 lg:col-span-2">
+                <label className="block sm:col-span-2 lg:col-span-1">
                   <span className="app-label">Brand</span>
                   <select
                     className="app-input"
                     value={salesBrand}
-                    onChange={(e) => {
-                      setSalesBrand(e.target.value)
-                    }}
+                    onChange={(e) => setSalesBrand(e.target.value)}
                   >
                     <option value="">All brands</option>
                     {allBrands.map((b) => (
@@ -918,34 +879,48 @@ export function ServiceIncome() {
                   </select>
                 </label>
                 <label className="block sm:col-span-2 lg:col-span-1">
+                  <span className="app-label">Category</span>
+                  <select
+                    className="app-input"
+                    value={salesCategory}
+                    onChange={(e) => setSalesCategory(e.target.value)}
+                  >
+                    <option value="">All categories</option>
+                    {allCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block sm:col-span-2 lg:col-span-2">
                   <span className="app-label">Payment status</span>
                   <select
                     className="app-input"
                     value={salesPaymentStatus}
-                    onChange={(e) => {
-                      setSalesPaymentStatus(e.target.value)
-                    }}
+                    onChange={(e) => setSalesPaymentStatus(e.target.value)}
                   >
-                    <option value="">All</option>
-                    <option value="pending">Pending</option>
+                    <option value="">All status</option>
+                    <option value="pending">Partial / Pending</option>
                     <option value="paid">Paid</option>
                   </select>
                 </label>
-                <div className="flex items-end sm:col-span-2">
-                  <button
-                    type="button"
-                    className="app-btn-ghost"
-                    onClick={() => {
-                      setSalesQ('')
-                      setSalesFrom('')
-                      setSalesTo('')
-                      setSalesBrand('')
-                      setSalesPaymentStatus('')
-                    }}
-                  >
-                    Clear filters
-                  </button>
-                </div>
+              </div>
+              <div className="mb-4 px-1">
+                <button
+                  type="button"
+                  className="text-xs font-bold text-brand hover:underline"
+                  onClick={() => {
+                    setSalesQ('')
+                    setSalesFrom('')
+                    setSalesTo('')
+                    setSalesBrand('')
+                    setSalesCategory('')
+                    setSalesPaymentStatus('')
+                  }}
+                >
+                  Clear filters
+                </button>
               </div>
               <DataTable
                 columns={saleColumns}
@@ -1062,68 +1037,6 @@ export function ServiceIncome() {
         </div>
       </div>
 
-      <Modal
-        open={adjustOpen}
-        title="Workspace balance correction"
-        description="Corrections add to the calculated ledger. Use negative values to reduce. The top bar uses these totals."
-        onClose={() => setAdjustOpen(false)}
-        footer={
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button type="button" className="app-btn-secondary" onClick={() => setAdjustOpen(false)} disabled={adjBusy}>
-              Cancel
-            </button>
-            <button type="button" className="app-btn-primary" onClick={onSaveAdjust} disabled={adjBusy}>
-              {adjBusy ? 'Saving…' : 'Save'}
-            </button>
-          </div>
-        }
-      >
-        <div className="space-y-4 text-sm">
-          <div className="rounded-xl border border-white/50 bg-white/30 p-3 text-ink">
-            <div className="text-xs font-bold uppercase tracking-wider text-muted">Ledger (before correction)</div>
-            <div className="mt-1 tabular-nums">
-              Cash {formatInr(ledger.cash)} · Online {formatInr(ledger.online)}
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="app-label">Cash correction (INR)</span>
-              <input
-                className="app-input tabular-nums"
-                value={adjCash}
-                onChange={(e) => setAdjCash(e.target.value)}
-                inputMode="numeric"
-                placeholder="0"
-              />
-            </label>
-            <label className="block">
-              <span className="app-label">Online correction (INR)</span>
-              <input
-                className="app-input tabular-nums"
-                value={adjOnline}
-                onChange={(e) => setAdjOnline(e.target.value)}
-                inputMode="numeric"
-                placeholder="0"
-              />
-            </label>
-          </div>
-          <div className="rounded-xl border border-emerald-200/50 bg-emerald-50/40 p-3">
-            <div className="text-xs font-bold uppercase text-emerald-900">Resulting workspace totals</div>
-            <div className="mt-1 font-medium tabular-nums text-ink">
-              Cash {formatInr(adjPreview.cash)} · Online {formatInr(adjPreview.online)}
-            </div>
-          </div>
-          <label className="block">
-            <span className="app-label">Note (optional)</span>
-            <input
-              className="app-input"
-              value={adjNote}
-              onChange={(e) => setAdjNote(e.target.value)}
-              placeholder="e.g. Matched to cash drawer 24 Apr"
-            />
-          </label>
-        </div>
-      </Modal>
 
       <Modal
         open={newMobileOpen}
@@ -1178,7 +1091,6 @@ export function ServiceIncome() {
                   >
                     <option value="accessories">Accessories</option>
                     <option value="new_phone">New phone</option>
-                    <option value="second_hand_phone">Second hand phone</option>
                   </select>
                   <input
                     className="app-input sm:col-span-4"
@@ -1241,11 +1153,7 @@ export function ServiceIncome() {
               <span className="app-label">Discount (INR)</span>
               <input className="app-input" value={newMobileDiscount} onChange={(e) => setNewMobileDiscount(e.target.value)} />
             </label>
-            <label className="block">
-              <span className="app-label">Exchange credit (INR)</span>
-              <input className="app-input" value={newMobileExchange} onChange={(e) => setNewMobileExchange(e.target.value)} />
-            </label>
-            <div className="rounded-lg border border-white/50 bg-white/30 px-3 py-2">
+            <div className="rounded-lg border border-white/50 bg-white/30 px-3 py-2 sm:col-span-2">
               <div className="text-xs text-muted">Grand total</div>
               <div className="font-bold tabular-nums text-ink">{formatInr(mobileGrandTotal)}</div>
             </div>

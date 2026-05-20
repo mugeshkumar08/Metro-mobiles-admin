@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import { Modal } from '../components/ui/Modal'
 import { DateRangeToolbar } from '../components/DateRangeToolbar'
 import { KpiCard } from '../components/KpiCard'
 import { SectionCard } from '../components/SectionCard'
@@ -22,7 +23,16 @@ import {
   dashboardSalesBreakdown,
   getOpenBalance,
   setOpenBalance,
+  getCashAndOnlineBalance,
+  getWorkspaceLedgerCashOnline,
+  getBalanceAdjustments,
+  setBalanceAdjustments,
 } from '../lib/store'
+
+function parseAmt(v) {
+  const n = Number(String(v || '').replace(/,/g, ''))
+  return Number.isFinite(n) ? Math.round(n) : 0
+}
 
 const SHOP_NAME = 'Mobile Shop'
 
@@ -74,20 +84,68 @@ export function Dashboard() {
     return dashboardSalesBreakdown(range.from, range.to)
   }, [snap, range.from, range.to])
 
-  const [openBalanceDraft, setOpenBalanceDraft] = useState(() => String(getOpenBalance()))
+  const [openBalanceDraft, setOpenBalanceDraft] = useState(() => String(getOpenBalance(range.from)))
+
+  const ledger = useMemo(() => {
+    void snap
+    return getWorkspaceLedgerCashOnline()
+  }, [snap])
+  const adjustments = useMemo(() => {
+    void snap
+    return getBalanceAdjustments()
+  }, [snap])
+  const balance = useMemo(() => {
+    void snap
+    return getCashAndOnlineBalance()
+  }, [snap])
+
+  const [adjustOpen, setAdjustOpen] = useState(false)
+  const [adjCash, setAdjCash] = useState('0')
+  const [adjOnline, setAdjOnline] = useState('0')
+  const [adjNote, setAdjNote] = useState('')
+  const [adjBusy, setAdjBusy] = useState(false)
+
+  function openAdjust() {
+    setAdjCash(String(balance.cash))
+    setAdjOnline(String(balance.online))
+    setAdjNote(adjustments.note || '')
+    setAdjustOpen(true)
+  }
+
+  function onSaveAdjust() {
+    setAdjBusy(true)
+    try {
+      const desiredCash = parseAmt(adjCash)
+      const desiredOnline = parseAmt(adjOnline)
+      const newCashAdj = desiredCash - ledger.cash
+      const newOnlineAdj = desiredOnline - ledger.online
+      setBalanceAdjustments({ cash: newCashAdj, online: newOnlineAdj, note: adjNote })
+      toast.success('Workspace balances updated')
+      setAdjustOpen(false)
+    } catch (err) {
+      toast.error(err?.message || 'Could not save')
+    } finally {
+      setAdjBusy(false)
+    }
+  }
+
+  const adjPreview = {
+    cash: parseAmt(adjCash),
+    online: parseAmt(adjOnline),
+  }
 
   useEffect(() => {
-    setOpenBalanceDraft(String(getOpenBalance()))
-  }, [snap])
+    setOpenBalanceDraft(String(getOpenBalance(range.from)))
+  }, [snap, range.from])
 
   function commitOpenBalance() {
     const raw = String(openBalanceDraft).replace(/,/g, '').trim()
     const n = Number(raw)
     if (Number.isFinite(n)) {
-      setOpenBalance(n)
+      setOpenBalance(n, range.from)
       setOpenBalanceDraft(String(n))
     } else {
-      setOpenBalanceDraft(String(getOpenBalance()))
+      setOpenBalanceDraft(String(getOpenBalance(range.from)))
     }
   }
 
@@ -170,6 +228,35 @@ export function Dashboard() {
     return rows
   }, [detailSheet])
 
+  const rowsWithBalance = useMemo(() => {
+    const opening = getOpenBalance(range.from)
+    let b = opening
+    const reversed = [...unifiedDetailRows].reverse()
+    const withB = reversed.map((r) => {
+      b += (r.sales || 0) + (r.service || 0) - (r.expenses || 0)
+      return { ...r, runningBalance: b }
+    })
+    
+    const sortedDesc = withB.reverse()
+    const grouped = []
+    let lastDate = null
+    
+    for (const r of sortedDesc) {
+      const dStr = r.at.slice(0, 10)
+      if (dStr !== lastDate) {
+        grouped.push({
+          id: `day_open_${dStr}`,
+          rowKind: 'day_opening',
+          at: dStr,
+          dayBalance: getOpenBalance(dStr),
+        })
+        lastDate = dStr
+      }
+      grouped.push(r)
+    }
+    return grouped
+  }, [unifiedDetailRows, range.from])
+
   const detailLineProfit = detailTotals.salesSum + detailTotals.serviceSum - detailTotals.expenseSum
 
   const exportBalanceSheetPdf = useCallback(async () => {
@@ -193,6 +280,36 @@ export function Dashboard() {
     <div className="space-y-8">
       <DateRangeToolbar />
 
+      <div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="app-glass-panel flex flex-col justify-between rounded-2xl border border-white/50 p-4 shadow-lift-sm sm:min-h-[7.5rem]">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">Workspace cash (total)</div>
+              <p className="mt-0.5 text-xs text-muted">After supplier & expense payments, with optional correction</p>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-900">{formatInr(balance.cash)}</div>
+            </div>
+            <div className="mt-3">
+              <button type="button" className="app-btn-secondary text-sm" onClick={openAdjust}>
+                Edit cash & online correction
+              </button>
+            </div>
+          </div>
+          <div className="app-glass-panel rounded-2xl border border-white/50 p-4 shadow-lift-sm sm:min-h-[7.5rem]">
+            <div>
+              <div className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">Workspace online (total)</div>
+              <p className="mt-0.5 text-xs text-muted">Use the button on the left to adjust the correction for both.</p>
+              <div className="mt-1 text-2xl font-bold tabular-nums text-sky-900">{formatInr(balance.online)}</div>
+            </div>
+          </div>
+        </div>
+        {adjustments.note ? (
+          <p className="mt-3 text-sm text-muted">
+            <span className="font-semibold text-ink/80">Correction note: </span>
+            {adjustments.note}
+          </p>
+        ) : null}
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 2xl:grid-cols-6">
         <KpiCard
           title="Open balance"
@@ -211,14 +328,9 @@ export function Dashboard() {
           hint="Accessories category — stock sales & billed lines tagged Accessories"
         />
         <KpiCard
-          title="New mobiles sales total amount"
-          value={formatInr(metrics.newMobilesSales)}
-          hint="Phones (new) — from product master or bill line type"
-        />
-        <KpiCard
-          title="Second hand mobiles sales total amount"
-          value={formatInr(metrics.secondHandMobilesSales)}
-          hint="Phones (second hand) — from product master or bill line type"
+          title="Mobiles sales total amount"
+          value={formatInr(metrics.mobilesSales)}
+          hint="Phones category — from product master or bill line type"
         />
         <KpiCard
           title="Expenses"
@@ -290,6 +402,7 @@ export function Dashboard() {
             <span className="text-muted">
               Exp. <span className="font-semibold tabular-nums text-rose-800">{formatInr(detailTotals.expenseSum)}</span>
             </span>
+
           </div>
 
           <div className="max-h-[min(56vh,520px)] overflow-x-auto overflow-y-auto [scrollbar-width:thin]">
@@ -300,8 +413,9 @@ export function Dashboard() {
                 <col />
                 <col className="w-[9.5rem]" />
                 <col className="w-[3rem]" />
-                <col className="w-[6.75rem]" />
-                <col className="w-[6.75rem]" />
+                <col className="w-[6.25rem]" />
+                <col className="w-[6.25rem]" />
+                <col className="w-[6.25rem]" />
                 <col className="w-[6.75rem]" />
               </colgroup>
               <thead className="sticky top-0 z-[1] border-b border-slate-200/90 bg-slate-100/98 text-left text-[10px] font-bold uppercase tracking-wider text-muted">
@@ -313,97 +427,123 @@ export function Dashboard() {
                   <th className="px-1.5 py-2 text-right">Qty</th>
                   <th className="px-2 py-2 text-right text-sky-900">Sales</th>
                   <th className="px-2 py-2 text-right text-emerald-900">Service</th>
-                  <th className="px-2 py-2 pr-3 text-right text-rose-900">Expenses</th>
+                  <th className="px-2 py-2 text-right text-rose-900">Expenses</th>
+                  <th className="px-2 py-2 pr-3 text-right text-amber-900">Balance</th>
                 </tr>
               </thead>
               <tbody>
-                {unifiedDetailRows.length === 0 ? (
+                {rowsWithBalance.length === 0 ? (
                   <tr>
-                    <td className="px-3 py-10 text-center text-sm text-muted" colSpan={8}>
+                    <td className="px-3 py-10 text-center text-sm text-muted" colSpan={9}>
                       No activity in this date range.
                     </td>
                   </tr>
                 ) : (
-                  unifiedDetailRows.map((r, i) => (
-                    <tr
-                      key={r.id}
-                      className={`border-b border-slate-100/80 align-middle ${i % 2 === 1 ? 'bg-slate-50/35' : 'bg-white'}`}
-                    >
-                      <td className="px-2 py-2 pl-3 align-middle">
-                        <SheetDateCell iso={r.at} oneLine />
-                      </td>
-                      <td className="px-1.5 py-2 align-middle">
-                        {r.rowKind === 'sale' ? (
-                          <span className="inline-flex rounded border border-sky-200/90 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-900">
-                            Sale
-                          </span>
-                        ) : null}
-                        {r.rowKind === 'service' ? (
-                          <span className="inline-flex rounded border border-emerald-200/90 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-900">
-                            Service
-                          </span>
-                        ) : null}
-                        {r.rowKind === 'expense' ? (
-                          <div className="flex flex-col gap-0.5">
-                            <span className="inline-flex w-fit rounded border border-rose-200/90 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-900">
-                              Expense
-                            </span>
-                            <span className="text-[9px] font-semibold uppercase leading-none text-muted">
-                              {r.expenseSource === 'sale_line' ? 'Sale line' : 'Shop'}
-                            </span>
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="min-w-0 px-2 py-2 pr-3 align-middle">
-                        <span className="break-words font-medium leading-snug text-ink">{r.details}</span>
-                        {r.detailsMeta ? (
-                          <div className="mt-0.5 text-[11px] leading-snug text-muted">{r.detailsMeta}</div>
-                        ) : null}
-                      </td>
-                      <td className="min-w-0 px-2 py-2 align-middle text-[12px] leading-snug text-muted">
-                        {r.party ? <span className="break-words">{r.party}</span> : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-1.5 py-2 text-right tabular-nums text-[11px] text-muted">
-                        {r.qty != null ? formatNumber(r.qty) : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-2 py-2 text-right tabular-nums align-middle">
-                        {r.sales != null ? (
-                          <span className="font-semibold text-sky-900">{formatInr(r.sales)}</span>
-                        ) : (
-                          <span className="text-slate-200" aria-hidden>
-                            ·
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2 text-right tabular-nums align-middle">
-                        {r.service != null ? (
-                          <span className="font-semibold text-emerald-800">{formatInr(r.service)}</span>
-                        ) : (
-                          <span className="text-slate-200" aria-hidden>
-                            ·
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2 pr-3 text-right tabular-nums align-middle">
-                        {r.expenses != null ? (
-                          <span className="font-semibold text-rose-800">{formatInr(r.expenses)}</span>
-                        ) : (
-                          <span className="text-slate-200" aria-hidden>
-                            ·
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                  <>
+                    {rowsWithBalance.map((r, i) => {
+                      if (r.rowKind === 'day_opening') {
+                        return (
+                          <tr key={r.id} className="bg-amber-50/30 text-[11px] font-bold text-amber-900 border-y border-amber-100/40">
+                            <td className="px-2 py-1.5 pl-3 align-middle" colSpan={5}>
+                              <div className="flex items-center gap-2">
+                                <span className="uppercase tracking-wider text-[10px] bg-amber-100/80 px-1.5 py-0.5 rounded border border-amber-200">Open Balance</span>
+                                <span className="text-ink/60">—</span>
+                                <span>{new Date(r.at).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' })}</span>
+                              </div>
+                            </td>
+                            <td colSpan={3} />
+                            <td className="px-2 py-1.5 pr-3 text-right tabular-nums align-middle font-extrabold text-amber-800">
+                              {formatInr(r.dayBalance)}
+                            </td>
+                          </tr>
+                        )
+                      }
+                      return (
+                        <tr
+                          key={r.id}
+                          className={`border-b border-slate-100/80 align-middle ${i % 2 === 1 ? 'bg-slate-50/35' : 'bg-white'}`}
+                        >
+                          <td className="px-2 py-2 pl-3 align-middle">
+                            <SheetDateCell iso={r.at} oneLine />
+                          </td>
+                          <td className="px-1.5 py-2 align-middle">
+                            {r.rowKind === 'sale' ? (
+                              <span className="inline-flex rounded border border-sky-200/90 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-900">
+                                Sale
+                              </span>
+                            ) : null}
+                            {r.rowKind === 'service' ? (
+                              <span className="inline-flex rounded border border-emerald-200/90 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-900">
+                                Service
+                              </span>
+                            ) : null}
+                            {r.rowKind === 'expense' ? (
+                              <div className="flex flex-col gap-0.5">
+                                <span className="inline-flex w-fit rounded border border-rose-200/90 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rose-900">
+                                  Expense
+                                </span>
+                                <span className="text-[9px] font-semibold uppercase leading-none text-muted">
+                                  {r.expenseSource === 'sale_line' ? 'Sale line' : 'Shop'}
+                                </span>
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="min-w-0 px-2 py-2 pr-3 align-middle">
+                            <span className="break-words font-medium leading-snug text-ink">{r.details}</span>
+                            {r.detailsMeta ? (
+                              <div className="mt-0.5 text-[11px] leading-snug text-muted">{r.detailsMeta}</div>
+                            ) : null}
+                          </td>
+                          <td className="min-w-0 px-2 py-2 align-middle text-[12px] leading-snug text-muted">
+                            {r.party ? <span className="break-words">{r.party}</span> : <span className="text-slate-300">—</span>}
+                          </td>
+                          <td className="px-1.5 py-2 text-right tabular-nums text-[11px] text-muted">
+                            {r.qty != null ? formatNumber(r.qty) : <span className="text-slate-300">—</span>}
+                          </td>
+                          <td className="px-2 py-2 text-right tabular-nums align-middle">
+                            {r.sales != null ? (
+                              <span className="font-semibold text-sky-900">{formatInr(r.sales)}</span>
+                            ) : (
+                              <span className="text-slate-200" aria-hidden>
+                                ·
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-right tabular-nums align-middle">
+                            {r.service != null ? (
+                              <span className="font-semibold text-emerald-800">{formatInr(r.service)}</span>
+                            ) : (
+                              <span className="text-slate-200" aria-hidden>
+                                ·
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-right tabular-nums align-middle">
+                            {r.expenses != null ? (
+                              <span className="font-semibold text-rose-800">{formatInr(r.expenses)}</span>
+                            ) : (
+                              <span className="text-slate-200" aria-hidden>
+                                ·
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 pr-3 text-right tabular-nums align-middle">
+                            <span className="font-bold text-amber-700">{formatInr(r.runningBalance)}</span>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </>
                 )}
-                {unifiedDetailRows.length > 0 ? (
+                {rowsWithBalance.length > 0 ? (
                   <tr className="border-t border-slate-200 bg-slate-100/90 text-[12px] font-semibold text-ink">
                     <td className="px-2 py-2 pl-3" colSpan={5}>
                       Totals
                     </td>
                     <td className="px-2 py-2 text-right tabular-nums text-sky-950">{formatInr(detailTotals.salesSum)}</td>
                     <td className="px-2 py-2 text-right tabular-nums text-emerald-900">{formatInr(detailTotals.serviceSum)}</td>
-                    <td className="px-2 py-2 pr-3 text-right tabular-nums text-rose-900">{formatInr(detailTotals.expenseSum)}</td>
+                    <td className="px-2 py-2 text-right tabular-nums text-rose-900">{formatInr(detailTotals.expenseSum)}</td>
+                    <td className="px-2 py-2 pr-3 text-right tabular-nums text-amber-900" />
                   </tr>
                 ) : null}
               </tbody>
@@ -488,6 +628,62 @@ export function Dashboard() {
           </div>
         </SectionCard>
       </div>
+
+      <Modal
+        open={adjustOpen}
+        title="Set final workspace balance"
+        onClose={() => setAdjustOpen(false)}
+        footer={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" className="app-btn-secondary" onClick={() => setAdjustOpen(false)} disabled={adjBusy}>
+              Cancel
+            </button>
+            <button type="button" className="app-btn-primary" onClick={onSaveAdjust} disabled={adjBusy}>
+              {adjBusy ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-sm">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="app-label">New cash balance (INR)</span>
+              <input
+                className="app-input tabular-nums"
+                value={adjCash}
+                onChange={(e) => setAdjCash(e.target.value)}
+                inputMode="numeric"
+                placeholder="0"
+              />
+            </label>
+            <label className="block">
+              <span className="app-label">New online balance (INR)</span>
+              <input
+                className="app-input tabular-nums"
+                value={adjOnline}
+                onChange={(e) => setAdjOnline(e.target.value)}
+                inputMode="numeric"
+                placeholder="0"
+              />
+            </label>
+          </div>
+          <div className="rounded-xl border border-emerald-200/50 bg-emerald-50/40 p-3">
+            <div className="text-xs font-bold uppercase text-emerald-900">Resulting workspace totals</div>
+            <div className="mt-1 font-medium tabular-nums text-ink">
+              Cash {formatInr(adjPreview.cash)} · Online {formatInr(adjPreview.online)}
+            </div>
+          </div>
+          <label className="block">
+            <span className="app-label">Note (optional)</span>
+            <input
+              className="app-input"
+              value={adjNote}
+              onChange={(e) => setAdjNote(e.target.value)}
+              placeholder="e.g. Matched to cash drawer 24 Apr"
+            />
+          </label>
+        </div>
+      </Modal>
     </div>
   )
 }

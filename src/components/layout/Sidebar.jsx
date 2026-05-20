@@ -4,6 +4,7 @@ import {
   IconNavActivity,
   IconNavCube,
   IconNavDashboard,
+  IconNavExchange,
   IconNavExpense,
   IconNavLayers,
   IconNavReport,
@@ -23,6 +24,7 @@ function IconNavService({ className = 'h-5 w-5 shrink-0' }) {
 const items = [
   { to: '/', label: 'Dashboard', end: true, Icon: IconNavDashboard },
   { to: '/service-income', label: 'Sales & service', Icon: IconNavService },
+  { to: '/exchanges', label: 'Exchanges', Icon: IconNavExchange },
   { to: '/categories', label: 'Categories', Icon: IconNavLayers },
   { to: '/brands', label: 'Brands', Icon: IconNavTag },
   { to: '/products', label: 'Products', Icon: IconNavCube },

@@ -255,7 +255,6 @@ export function AddProduct() {
                         onChange={(e) => updateForm(index, { phoneCondition: e.target.value })}
                       >
                         <option value="new">New</option>
-                        <option value="second_hand">Second hand</option>
                       </select>
                     </label>
                   ) : null}

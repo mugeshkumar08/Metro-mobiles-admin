@@ -21,8 +21,11 @@ import { Suppliers } from './pages/Suppliers'
 import { ViewSupplier } from './pages/ViewSupplier'
 import { ServiceIncome } from './pages/ServiceIncome'
 import { NewMobileBill } from './pages/NewMobileBill'
+import { NewAccessoryBill } from './pages/NewAccessoryBill'
 import { NewServiceBill } from './pages/NewServiceBill'
 import { AuthedLayout } from './routes/AuthedLayout'
+import { Exchanges } from './pages/Exchanges'
+import { NewExchange } from './pages/NewExchange'
 
 const router = createBrowserRouter([
   { path: '/login', element: <Login /> },
@@ -92,6 +95,46 @@ const router = createBrowserRouter([
             handle: {
               title: 'Sales bill draft',
               subtitle: 'Continue editing your saved sales bill draft',
+            },
+          },
+          {
+            path: 'service-income/new-accessory',
+            element: <NewAccessoryBill />,
+            handle: {
+              title: 'New accessory bill',
+              subtitle: 'Create an accessory invoice with product master auto-fetch',
+            },
+          },
+          {
+            path: 'service-income/new-accessory/draft/:draftId',
+            element: <NewAccessoryBill />,
+            handle: {
+              title: 'Accessory bill draft',
+              subtitle: 'Continue editing your saved accessory bill draft',
+            },
+          },
+          {
+            path: 'exchanges',
+            element: <Exchanges />,
+            handle: {
+              title: 'Exchanges',
+              subtitle: 'Device exchange and buy-old-device records',
+            },
+          },
+          {
+            path: 'exchanges/new',
+            element: <NewExchange />,
+            handle: {
+              title: 'New exchange',
+              subtitle: 'Record a device exchange or buy-old-device transaction',
+            },
+          },
+          {
+            path: 'exchanges/:id/edit',
+            element: <NewExchange />,
+            handle: {
+              title: 'Edit exchange',
+              subtitle: 'Update exchange record details',
             },
           },
           {

@@ -411,7 +411,7 @@ export function Expenses() {
     const need = Math.round(Number(row.amount)) || 0
     const rem = Math.max(0, need - paid)
     setExpForm({
-      categoryId: row.categoryId,
+      categoryId: row.categoryId || (row.supplierId ? '__supplier__' : ''),
       amount: String(row.amount),
       note: row.note || '',
       at: toDatetimeLocalDate(row.at),
@@ -429,7 +429,7 @@ export function Expenses() {
     setExpCreateBaseline(null)
     setExpEditing(row)
     setExpForm({
-      categoryId: row.categoryId,
+      categoryId: row.categoryId || (row.supplierId ? '__supplier__' : ''),
       amount: String(row.amount),
       note: row.note || '',
       at: toDatetimeLocalDate(row.at),
@@ -465,8 +465,11 @@ export function Expenses() {
 
   function validateExp() {
     const next = {}
-    if (!expForm.categoryId && !expForm.supplierId) {
-      next.categoryId = 'Choose a category or supplier'
+    if (!expForm.categoryId) {
+      next.categoryId = 'Choose a category'
+    }
+    if (expForm.categoryId === '__supplier__' && !expForm.supplierId) {
+      next.supplierId = 'Choose a supplier'
     }
     const n = Number(String(expForm.amount).replace(/,/g, ''))
     if (!Number.isFinite(n) || n <= 0) next.amount = 'Enter a valid amount'
@@ -477,6 +480,12 @@ export function Expenses() {
         const c = parseAmt(expForm.settleCash)
         const o = parseAmt(expForm.settleOnline)
         if (c + o !== rem) next.settle = 'Cash + online must equal the amount still due'
+      }
+    } else if (expMode === 'create') {
+      const c = parseAmt(expForm.settleCash)
+      const o = parseAmt(expForm.settleOnline)
+      if (c + o > n) {
+        next.settle = 'Total paid cannot exceed the bill amount'
       }
     }
     setExpErrors(next)
@@ -493,10 +502,13 @@ export function Expenses() {
     setExpBusy(true)
     try {
       const atIso = new Date(`${expForm.at}T12:00:00`).toISOString()
+      const catId = expForm.categoryId === '__supplier__' ? '' : expForm.categoryId
+      const finalSupplierId = expForm.categoryId === '__supplier__' ? (expForm.supplierId || '') : ''
+
       if (expEditing) {
         const rem = editPaymentRemain
         const patch = {
-          categoryId: expForm.categoryId,
+          categoryId: catId,
           amount: expForm.amount,
           note: expForm.note,
           at: atIso,
@@ -506,16 +518,28 @@ export function Expenses() {
           patch.cashOut = parseAmt(expForm.settleCash)
           patch.onlineOut = parseAmt(expForm.settleOnline)
         }
-        updateExpense(expEditing.id, { ...patch, supplierId: expForm.supplierId || '' })
+        updateExpense(expEditing.id, { ...patch, supplierId: finalSupplierId })
         toast.success('Expense updated')
       } else {
-        createExpense({
-          categoryId: expForm.categoryId,
+        const newExp = createExpense({
+          categoryId: catId,
           amount: expForm.amount,
           note: expForm.note,
           at: atIso,
-          supplierId: expForm.supplierId || undefined,
+          supplierId: finalSupplierId || undefined,
         })
+        const c = parseAmt(expForm.settleCash)
+        const o = parseAmt(expForm.settleOnline)
+        if (c + o > 0) {
+          recordExpensePayment({
+            expenseId: newExp.id,
+            amount: c + o,
+            cashOut: c,
+            onlineOut: o,
+            at: atIso,
+            note: '',
+          })
+        }
         toast.success('Expense added')
       }
       setExpOpen(false)
@@ -692,8 +716,29 @@ export function Expenses() {
       {
         key: 'note',
         header: 'Description',
-        render: (r) =>
-          r.note ? <span className="max-w-[10rem] truncate" title={r.note}>{r.note}</span> : '—',
+        render: (r) => {
+          if (!r.note) return '—'
+          const match = r.note.match(/^(Exchange|Buy old device):\s*(.*)$/i)
+          if (match) {
+            const [_, type, rest] = match
+            const isEx = type.toLowerCase() === 'exchange'
+            return (
+              <div className="flex items-center gap-1.5 min-w-0" title={r.note}>
+                <span
+                  className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider leading-none ${
+                    isEx
+                      ? 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-200'
+                      : 'bg-amber-100 text-amber-700 ring-1 ring-amber-200'
+                  }`}
+                >
+                  {type}
+                </span>
+                <span className="truncate text-sm text-ink">{rest}</span>
+              </div>
+            )
+          }
+          return <span className="max-w-[10rem] truncate" title={r.note}>{r.note}</span>
+        },
       },
       {
         key: 'amount',
@@ -710,6 +755,9 @@ export function Expenses() {
         align: 'right',
         tdClassName: 'tabular-nums',
         render: (r) => {
+          if ((r.note || '').toLowerCase().startsWith('exchange:')) {
+            return <span className="text-muted text-xs">—</span>
+          }
           const need = Math.round(Number(r.amount)) || 0
           const paid = paidByExpense.get(r.id) || 0
           const left = Math.max(0, need - paid)
@@ -721,17 +769,22 @@ export function Expenses() {
         header: 'Status',
         sortable: true,
         align: 'center',
-        render: (r) => (
-          <span
-            className={`inline-flex rounded-md px-2 py-px text-[11px] font-bold leading-tight ${
-              r.paid
-                ? 'bg-emerald-500/15 text-emerald-800 ring-1 ring-emerald-500/25'
-                : 'bg-amber-500/12 text-amber-900 ring-1 ring-amber-500/25'
-            }`}
-          >
-            {r.paid ? 'Paid' : 'Unpaid'}
-          </span>
-        ),
+        render: (r) => {
+          if ((r.note || '').toLowerCase().startsWith('exchange:')) {
+            return <span className="text-muted text-xs">—</span>
+          }
+          return (
+            <span
+              className={`inline-flex rounded-md px-2 py-px text-[11px] font-bold leading-tight ${
+                r.paid
+                  ? 'bg-emerald-500/15 text-emerald-800 ring-1 ring-emerald-500/25'
+                  : 'bg-amber-500/12 text-amber-900 ring-1 ring-amber-500/25'
+              }`}
+            >
+              {r.paid ? 'Paid' : 'Unpaid'}
+            </span>
+          )
+        },
       },
       {
         key: 'actions',
@@ -756,13 +809,6 @@ export function Expenses() {
                 Edit
               </button>
             )}
-            <button
-              type="button"
-              className={`shrink-0 px-2 py-0.5 text-xs leading-tight ${r.paid ? 'app-btn-secondary' : 'app-btn-primary'}`}
-              onClick={() => openPay(r)}
-            >
-              Payments
-            </button>
             {!r.isDirectSupplierPayment && (
               <button
                 type="button"
@@ -1071,8 +1117,19 @@ export function Expenses() {
             <select
               className="app-input"
               value={expForm.categoryId}
-              disabled={expMode === 'view' || Boolean(expForm.supplierId)}
-              onChange={(e) => setExpForm({ ...expForm, categoryId: e.target.value })}
+              disabled={expMode === 'view'}
+              onChange={(e) => {
+                const val = e.target.value
+                if (val === '__new__') {
+                  openCatCreate()
+                  return
+                }
+                setExpForm({ 
+                  ...expForm, 
+                  categoryId: val, 
+                  supplierId: val === '__supplier__' ? expForm.supplierId : '' 
+                })
+              }}
             >
               <option value="">Select…</option>
               {expenseCategoryOptions.map((c) => (
@@ -1080,46 +1137,51 @@ export function Expenses() {
                   {c.name}
                 </option>
               ))}
+              <option value="__supplier__">Supplier</option>
+              <option value="__new__">+ Add new category</option>
             </select>
             {expErrors.categoryId ? <div className="mt-1 text-xs text-danger">{expErrors.categoryId}</div> : null}
           </label>
-          <label className="block">
-            <span className="app-label">Supplier (wholesale or local)</span>
-            <select
-              className="app-input"
-              disabled={expMode === 'view'}
-              value={expForm.supplierId || ''}
-              onChange={(e) => {
-                const sid = e.target.value
-                setExpForm({ ...expForm, supplierId: sid, categoryId: sid ? '' : expForm.categoryId })
-              }}
-            >
-              <option value="">— None —</option>
-              <optgroup label="Wholesale">
-                {wholesaleOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {supplierOptionLabel(s)}
-                  </option>
-                ))}
-              </optgroup>
-              <optgroup label="Local">
-                {localOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {supplierOptionLabel(s)}
-                  </option>
-                ))}
-              </optgroup>
-              {orphanSelectedSupplier ? (
-                <optgroup label="Other (archived or inactive)">
-                  <option value={orphanSelectedSupplier.id}>
-                    {supplierOptionLabel(orphanSelectedSupplier)} (
-                    {orphanSelectedSupplier.supplierType === 'local' ? 'Local' : 'Wholesale'})
-                  </option>
+          
+          {expForm.categoryId === '__supplier__' && (
+            <label className="block">
+              <span className="app-label">Supplier (wholesale or local)</span>
+              <select
+                className="app-input"
+                disabled={expMode === 'view'}
+                value={expForm.supplierId || ''}
+                onChange={(e) => {
+                  setExpForm({ ...expForm, supplierId: e.target.value })
+                }}
+              >
+                <option value="">— None —</option>
+                <optgroup label="Wholesale">
+                  {wholesaleOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {supplierOptionLabel(s)}
+                    </option>
+                  ))}
                 </optgroup>
-              ) : null}
-            </select>
-            <p className="mt-1 text-xs text-muted">Choose a supplier from your Suppliers page; their type (wholesale vs local) is set there.</p>
-          </label>
+                <optgroup label="Local">
+                  {localOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {supplierOptionLabel(s)}
+                    </option>
+                  ))}
+                </optgroup>
+                {orphanSelectedSupplier ? (
+                  <optgroup label="Other (archived or inactive)">
+                    <option value={orphanSelectedSupplier.id}>
+                      {supplierOptionLabel(orphanSelectedSupplier)} (
+                      {orphanSelectedSupplier.supplierType === 'local' ? 'Local' : 'Wholesale'})
+                    </option>
+                  </optgroup>
+                ) : null}
+              </select>
+              {expErrors.supplierId ? <div className="mt-1 text-xs text-danger">{expErrors.supplierId}</div> : null}
+              <p className="mt-1 text-xs text-muted">Choose a supplier from your Suppliers page; their type (wholesale vs local) is set there.</p>
+            </label>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block">
               <span className="app-label">Amount (INR)</span>
@@ -1144,6 +1206,31 @@ export function Expenses() {
               {expErrors.at ? <div className="mt-1 text-xs text-danger">{expErrors.at}</div> : null}
             </label>
           </div>
+          {expMode === 'create' && (
+            <div className="space-y-3 rounded-xl border border-white/50 bg-white/30 p-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="app-label">Paid Cash (INR)</span>
+                  <input
+                    className="app-input"
+                    value={expForm.settleCash ?? '0'}
+                    onChange={(e) => setExpForm({ ...expForm, settleCash: e.target.value })}
+                    inputMode="numeric"
+                  />
+                </label>
+                <label className="block">
+                  <span className="app-label">Paid Online (INR)</span>
+                  <input
+                    className="app-input"
+                    value={expForm.settleOnline ?? '0'}
+                    onChange={(e) => setExpForm({ ...expForm, settleOnline: e.target.value })}
+                    inputMode="numeric"
+                  />
+                </label>
+              </div>
+              {expErrors.settle ? <div className="mt-1 text-xs text-danger">{expErrors.settle}</div> : null}
+            </div>
+          )}
           <label className="block">
             <span className="app-label">Description</span>
             <input

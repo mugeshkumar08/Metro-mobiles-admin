@@ -74,6 +74,7 @@ export function buildTransactionInvoiceHtml(t, { product, bill, formatSaleHeader
   const totalMismatch = payTotal !== Math.round(Number(bill.grandTotal) || 0)
   const name = t.customerName && String(t.customerName).trim() ? t.customerName : '—'
   const phone = t.customerPhone && String(t.customerPhone).trim() ? t.customerPhone : '—'
+  const address = t.customerAddress && String(t.customerAddress).trim() ? t.customerAddress : '—'
   const cat = t.billCategory || '—'
   return `<!DOCTYPE html>
 <html lang="en">
@@ -221,6 +222,7 @@ export function buildTransactionInvoiceHtml(t, { product, bill, formatSaleHeader
         <p class="panel-title">Customer</p>
         <div class="row"><span class="muted">Name</span><span>${esc(name)}</span></div>
         <div class="row"><span class="muted">Phone</span><span>${esc(phone)}</span></div>
+        <div class="row"><span class="muted">Address</span><span style="text-align:right;">${esc(address)}</span></div>
       </div>
       <div class="box">
         <p class="panel-title">Invoice summary</p>
@@ -274,6 +276,7 @@ export function buildServiceInvoiceHtml(s, { formatWhen }) {
   const remaining = Math.max(0, total - (cash + online))
   const customer = s.customerName && String(s.customerName).trim() ? String(s.customerName).trim() : '—'
   const phone = s.customerPhone && String(s.customerPhone).trim() ? String(s.customerPhone).trim() : '—'
+  const address = s.customerAddress && String(s.customerAddress).trim() ? String(s.customerAddress).trim() : '—'
   const invoiceLogoUrl = getInvoiceLogoUrl()
   return `<!DOCTYPE html>
 <html lang="en">
@@ -421,6 +424,7 @@ export function buildServiceInvoiceHtml(s, { formatWhen }) {
         <p class="panel-title">Customer</p>
         <div class="row"><span class="muted">Name</span><span>${esc(customer)}</span></div>
         <div class="row"><span class="muted">Phone</span><span>${esc(phone)}</span></div>
+        <div class="row"><span class="muted">Address</span><span style="text-align:right;">${esc(address)}</span></div>
       </div>
       <div class="box">
         <p class="panel-title">Service summary</p>
@@ -484,9 +488,12 @@ export function buildServiceInvoiceHtml(s, { formatWhen }) {
  * - `window.open(..., 'noopener')` (many browsers return `null` for the opener ref)
  * Uses a blob: URL, which loads like a normal navigation.
  */
-export function openHtmlInNewWindow(html) {
+export function openHtmlInNewWindow(html, printFlag = false) {
   const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
+  let url = URL.createObjectURL(blob)
+  if (printFlag) {
+    url += '#print'
+  }
   const releaseLater = () => window.setTimeout(() => URL.revokeObjectURL(url), 90_000)
 
   const w = window.open(url, '_blank', 'noreferrer')
@@ -607,12 +614,13 @@ export function downloadTransactionInvoicePdf(t, { product, bill, formatSaleHead
   y += 5
   doc.setFillColor(249, 251, 255)
   doc.setDrawColor(219, 234, 254)
-  doc.roundedRect(safeLeft, y - 2.5, safeW, 12, 2, 2, 'FD')
+  doc.roundedRect(safeLeft, y - 2.5, safeW, 18, 2, 2, 'FD')
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(9.2)
   doc.text(`Name: ${String(t.customerName || '—')}`, safeLeft + 2, y + 2.5)
   doc.text(`Phone: ${String(t.customerPhone || '—')}`, safeLeft + safeW / 2, y + 2.5)
-  y += 14
+  doc.text(`Address: ${String(t.customerAddress || '—')}`, safeLeft + 2, y + 8)
+  y += 20
 
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(10.5)
@@ -738,6 +746,7 @@ export function downloadServiceInvoicePdf(s, { formatWhen }) {
   const remaining = Math.max(0, total - (cash + online))
   const customer = s.customerName && String(s.customerName).trim() ? String(s.customerName).trim() : '—'
   const phone = s.customerPhone && String(s.customerPhone).trim() ? String(s.customerPhone).trim() : '—'
+  const address = s.customerAddress && String(s.customerAddress).trim() ? String(s.customerAddress).trim() : '—'
   const description = s.note && String(s.note).trim() ? String(s.note).trim() : 'Service / other'
 
   doc.setFillColor(245, 248, 255)
@@ -787,12 +796,13 @@ export function downloadServiceInvoicePdf(s, { formatWhen }) {
   y += 5
   doc.setFillColor(249, 251, 255)
   doc.setDrawColor(219, 234, 254)
-  doc.roundedRect(safeLeft, y - 2.5, safeW, 12, 2, 2, 'FD')
+  doc.roundedRect(safeLeft, y - 2.5, safeW, 18, 2, 2, 'FD')
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(9.2)
   doc.text(`Name: ${customer}`, safeLeft + 2, y + 2.5)
   doc.text(`Phone: ${phone}`, safeLeft + safeW / 2, y + 2.5)
-  y += 14
+  doc.text(`Address: ${address}`, safeLeft + 2, y + 8)
+  y += 20
 
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(10.5)
@@ -926,4 +936,338 @@ export function downloadServiceInvoicePdf(s, { formatWhen }) {
   doc.text('Date : .....................................', pageW - margin - 5, currentY, { align: 'right' })
 
   doc.save(`Service-receipt-${s.id}.pdf`)
+}
+
+// ─── EXCHANGE INVOICE ──────────────────────────────────────────────────────────
+
+export function buildExchangeInvoiceHtml(ex, { formatWhen }) {
+  const invoiceLogoUrl = getInvoiceLogoUrl()
+  const customer = ex.customerName || '—'
+  const phone = ex.customerPhone || '—'
+  const address = ex.customerAddress || '—'
+  const device = ex.deviceDetails || '—'
+  const color = ex.deviceColor || '—'
+  const imei1 = ex.imei1 || '—'
+  const imei2 = ex.imei2 || '—'
+  const amount = Math.round(Number(ex.amount) || 0)
+  const cashOut = Math.round(Number(ex.cashOut) || 0)
+  const onlineOut = Math.round(Number(ex.onlineOut) || 0)
+  const totalPaid = cashOut + onlineOut
+  const balance = Math.max(0, amount - totalPaid)
+  const isExchange = ex.isExchange !== false
+  const typeLabel = isExchange ? 'Exchange' : 'Buy Old Device'
+  const idProofLabels = { aadhar: 'Aadhar Card', driving_licence: 'Driving Licence', voter_id: 'Voter ID', passport: 'Passport' }
+  const idProofLabel = idProofLabels[ex.idProofType] || ex.idProofType || '—'
+  const dateStr = formatWhen(ex.at || new Date().toISOString())
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Exchange Receipt ${ex.id || ''}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      margin: 0;
+      color: #0b1220;
+      background: radial-gradient(circle at 8% 0%, #eef2ff 0%, #f8fafc 40%, #f0f9ff 100%);
+    }
+    .wrap { max-width: 780px; margin: 0 auto; padding: 24px; background: #fff; border: 1px solid #dbe4f0; border-radius: 18px; box-shadow: 0 24px 70px rgba(15,23,42,0.08); }
+    .hero { border-radius: 16px; padding: 18px; color: #fff; background: linear-gradient(120deg, #1d4ed8 0%, #5b21b6 52%, #0284c7 100%); box-shadow: 0 12px 34px rgba(30, 64, 175, 0.27); }
+    .hero-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .hero-left { display: flex; align-items: center; gap: 10px; }
+    .logo { width: 56px; height: 56px; border-radius: 12px; background: rgba(255,255,255,0.95); object-fit: contain; padding: 5px; border: 1px solid rgba(255,255,255,0.85); flex-shrink: 0; }
+    .logo-fallback { width: 56px; height: 56px; border-radius: 12px; display: none; align-items: center; justify-content: center; background: rgba(255,255,255,0.94); color: #1e40af; font-weight: 800; border: 1px solid rgba(255,255,255,0.85); flex-shrink: 0; }
+    h1 { font-size: 1.15rem; margin: 0 0 3px; }
+    .hero-meta { font-size: 0.79rem; opacity: 0.9; margin: 0; }
+    .tag { display: inline-block; background: rgba(255,255,255,0.2); color: #fff; border: 1px solid rgba(255,255,255,0.4); padding: 4px 12px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .shop-details { margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px 14px; font-size: 0.76rem; line-height: 1.4; }
+    .shop-details .full { grid-column: 1 / -1; }
+    h2 { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: #64748b; margin: 20px 0 8px; }
+    .box { border: 1px solid #d8e3f3; border-radius: 12px; padding: 13px 16px; font-size: 0.9rem; background: linear-gradient(180deg, #fbfdff 0%, #f8fbff 100%); }
+    .row { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0; }
+    .muted { color: #64748b; }
+    .grid-2 { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0,1fr)); margin-top: 12px; }
+    .panel-title { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.11em; color: #64748b; margin: 0 0 8px; font-weight: 700; }
+    .total { display: flex; justify-content: space-between; font-size: 1.2rem; font-weight: 800; margin-top: 12px; padding-top: 12px; border-top: 1px solid #dbe7fb; color: #0f3bb8; }
+    .photo-box { text-align: center; padding: 8px; }
+    .photo-box img { max-height: 100px; border-radius: 10px; object-fit: cover; border: 1px solid #d8e3f3; }
+    .sign-block { margin-top: 40px; display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 600; color: #475569; }
+    .legal { margin-top: 20px; border-top: 1px solid #e2e8f0; padding-top: 14px; font-size: 0.76rem; color: #475569; line-height: 1.6; }
+    .legal p { margin: 4px 0; }
+    @media print { body { background:#fff; } .wrap { padding:12px; border:none; border-radius:0; } }
+    @media (max-width: 620px) { .grid-2, .shop-details { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div class="hero-top">
+        <div class="hero-left">
+          <img class="logo" src="${esc(invoiceLogoUrl)}" alt="Shop logo" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+          <div class="logo-fallback">SM</div>
+          <div>
+            <h1>${SHOP}</h1>
+            <p class="hero-meta">${typeLabel} Receipt</p>
+          </div>
+        </div>
+        <span class="tag">${typeLabel}</span>
+      </div>
+      <div class="shop-details">
+        <div><strong>GSTIN:</strong> ${esc(GSTIN)}</div>
+        <div><strong>Date:</strong> ${esc(dateStr)}</div>
+        <div><strong>Cell:</strong> ${esc(SHOP_PHONE_PRIMARY)}</div>
+        <div><strong>Alt:</strong> ${esc(SHOP_PHONE_SECONDARY)}</div>
+        <div class="full"><strong>Address:</strong> ${esc(SHOP_ADDRESS)}</div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:16px;">
+      <div class="box">
+        <p class="panel-title">Customer details</p>
+        <div class="row"><span class="muted">Name</span><span>${esc(customer)}</span></div>
+        <div class="row"><span class="muted">Working Status</span><span>${esc(ex.workingStatus || '—')}</span></div>
+        <div class="row"><span class="muted">Phone</span><span>${esc(phone)}</span></div>
+        <div class="row"><span class="muted">Address</span><span style="text-align:right;">${esc(address)}</span></div>
+        <div class="row"><span class="muted">ID Proof</span><span>${esc(idProofLabel)}</span></div>
+      </div>
+      <div class="box">
+        <p class="panel-title">Device & Payment details</p>
+        <div class="row"><span class="muted">Device</span><span>${esc(device)}</span></div>
+        <div class="row"><span class="muted">Color</span><span>${esc(color)}</span></div>
+        <div class="row"><span class="muted">IMEI 1</span><span>${esc(imei1)}</span></div>
+        <div class="row"><span class="muted">IMEI 2</span><span>${esc(imei2)}</span></div>
+        <div style="border-top: 1px dashed #dbe7fb; margin-top: 8px; padding-top: 8px;">
+          <div class="row"><span class="muted">${typeLabel} Value</span><strong>₹${amount.toLocaleString('en-IN')}</strong></div>
+          <div class="row"><span class="muted">Paid using Cash</span><span style="color: #166534; font-weight: 600;">₹${cashOut.toLocaleString('en-IN')}</span></div>
+          <div class="row"><span class="muted">Paid using Online</span><span style="color: #0369a1; font-weight: 600;">₹${onlineOut.toLocaleString('en-IN')}</span></div>
+        </div>
+        <div class="total"><span>Balance</span><span>₹${balance.toLocaleString('en-IN')}</span></div>
+      </div>
+    </div>
+
+    ${(ex.customerImageData || ex.idProofImageData || ex.deviceImageData) ? `
+    <h2>Proof images</h2>
+    <div class="grid-2">
+      ${ex.customerImageData ? `<div class="box photo-box"><p class="panel-title">Customer photo</p><img src="${ex.customerImageData}" alt="Customer" /></div>` : ''}
+      ${ex.idProofImageData ? `<div class="box photo-box"><p class="panel-title">${esc(idProofLabel)}</p><img src="${ex.idProofImageData}" alt="ID Proof" /></div>` : ''}
+      ${ex.deviceImageData ? `<div class="box photo-box"><p class="panel-title">Device photo</p><img src="${ex.deviceImageData}" alt="Device" /></div>` : ''}
+    </div>` : ''}
+
+    ${ex.note ? `<h2>Notes</h2><div class="box">${esc(ex.note)}</div>` : ''}
+
+    <div class="sign-block">
+      <div>Authorized Signature: ________________________________</div>
+      <div>Customer Signature: ________________________________</div>
+    </div>
+
+    <div class="legal" style="border-top: 1px solid #dbe4f0; padding-top: 16px; margin-top: 24px; font-size: 0.78rem; line-height: 1.6;">
+      <p style="margin: 4px 0; font-weight: 600; color: #1e293b;">மேலே குறிப்பிட்டுள்ள விபரங்கள் அனைத்தும் சரியானவை மற்றும் இதில் குறிப்பிட்டுள்ள Mobile Net Work மற்றும் Sim Number கள் நான் உபயோகித்தவை. இதனால் ஏதேனும் சட்டப்பிரச்சனை கள் ஏற்படும் பட்சத்தில் அதற்கு முழு பொறுப்பும் நானே ஏற்பேன்.</p>
+      <p style="margin: 4px 0; color: #475569; font-style: italic;">(All the details mentioned above are correct and the Mobile Network and Sim Numbers used on this device were mine. I take full responsibility for any legal issues that may arise.)</p>
+      <p style="margin: 12px 0 4px; font-weight: 700; color: #b91c1c;">குறிப்பு: விற்கப்பட்ட பழைய மொபைல்கள் திரும்ப வாங்கப்பட மாட்டாது.</p>
+      <p style="margin: 4px 0 8px; color: #b91c1c; font-style: italic; font-size: 0.75rem;">(Note: Exchanged or sold old mobile devices will not be taken back under any circumstances.)</p>
+      <p style="margin-top:16px; color:#94a3b8; font-size:0.7rem;">Generated by ${SHOP} — ${dateStr} | Ref: ${esc(ex.id || '—')}</p>
+    </div>
+  </div>
+  <script>
+    if (window.location.hash === '#print') {
+      window.onload = function() {
+        setTimeout(function() {
+          window.print();
+        }, 300);
+      }
+    }
+  </script>
+</body>
+</html>`
+}
+
+export function downloadExchangeInvoicePdf(ex, { formatWhen }) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' })
+  const pageW = doc.internal.pageSize.getWidth()
+  const margin = 10
+  const contentW = pageW - margin * 2
+  let y = margin
+
+  const isExchange = ex.isExchange !== false
+  const typeLabel = isExchange ? 'Exchange' : 'Buy Old Device'
+  const amount = Math.round(Number(ex.amount) || 0)
+  const cashOut = Math.round(Number(ex.cashOut) || 0)
+  const onlineOut = Math.round(Number(ex.onlineOut) || 0)
+  const totalPaid = cashOut + onlineOut
+  const balance = Math.max(0, amount - totalPaid)
+  const dateStr = formatWhen(ex.at || new Date().toISOString())
+  const idProofLabels = { aadhar: 'Aadhar Card', driving_licence: 'Driving Licence', voter_id: 'Voter ID', passport: 'Passport' }
+  const idProofLabel = idProofLabels[ex.idProofType] || ex.idProofType || '—'
+
+  doc.setFillColor(245, 248, 255)
+  doc.rect(0, 0, pageW, 297, 'F')
+
+  const cardX = margin
+  const cardY = margin
+  const cardW = contentW
+  const cardH = 277
+  doc.setFillColor(255, 255, 255)
+  doc.setDrawColor(216, 226, 239)
+  doc.roundedRect(cardX, cardY, cardW, cardH, 3, 3, 'FD')
+
+  const safeLeft = cardX + 6
+  const safeRight = cardX + cardW - 6
+  const safeW = cardW - 12
+  y = cardY + 6
+
+  doc.setFillColor(37, 99, 235)
+  doc.roundedRect(safeLeft, y, safeW, 34, 3, 3, 'F')
+  try {
+    doc.addImage(getInvoiceLogoUrl(), 'PNG', safeLeft + 3, y + 4, 12, 12)
+  } catch { /* optional */ }
+  doc.setTextColor(255, 255, 255)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(14)
+  doc.text(SHOP, safeLeft + 18, y + 9)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8.6)
+  doc.text(`GSTIN: ${GSTIN}`, safeLeft + 18, y + 15)
+  doc.text(`Cell: ${SHOP_PHONE_PRIMARY} | Alt: ${SHOP_PHONE_SECONDARY}`, safeLeft + 18, y + 20)
+  doc.text(SHOP_ADDRESS, safeLeft + 18, y + 25, { maxWidth: safeW - 24 })
+  doc.setFont('helvetica', 'bold')
+  doc.text(typeLabel, safeRight - 1, y + 9, { align: 'right' })
+  doc.setFont('helvetica', 'normal')
+  doc.text(dateStr, safeRight - 1, y + 15, { align: 'right' })
+  doc.text(`Ref: ${ex.id || '—'}`, safeRight - 1, y + 20, { align: 'right' })
+  y += 40
+
+  doc.setTextColor(15, 23, 42)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10.5)
+  doc.text('Customer details', safeLeft, y)
+  y += 5
+  doc.setFillColor(249, 251, 255)
+  doc.setDrawColor(219, 234, 254)
+  doc.roundedRect(safeLeft, y - 2.5, safeW / 2 - 2, 26, 2, 2, 'FD')
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9)
+  doc.text(`Name: ${ex.customerName || '—'}`, safeLeft + 2, y + 2.5)
+  doc.text(`Phone: ${ex.customerPhone || '—'}`, safeLeft + 2, y + 8)
+  doc.text(`Work: ${ex.workingStatus || '—'}`, safeLeft + 2, y + 14)
+  doc.text(`ID: ${idProofLabel}`, safeLeft + 2, y + 20)
+
+  doc.setFillColor(249, 251, 255)
+  doc.setDrawColor(219, 234, 254)
+  const midX = safeLeft + safeW / 2 + 2
+  doc.roundedRect(midX, y - 2.5, safeW / 2 - 2, 26, 2, 2, 'FD')
+  doc.text(`Device: ${ex.deviceDetails || '—'}`, midX + 2, y + 2.5, { maxWidth: safeW / 2 - 6 })
+  doc.text(`Color: ${ex.deviceColor || '—'}`, midX + 2, y + 8)
+  doc.text(`IMEI 1: ${ex.imei1 || '—'}`, midX + 2, y + 14)
+  doc.text(`IMEI 2: ${ex.imei2 || '—'}`, midX + 2, y + 20)
+  y += 32
+
+  doc.setFillColor(248, 250, 255)
+  doc.setDrawColor(191, 219, 254)
+  doc.roundedRect(safeLeft, y, safeW, 28, 2, 2, 'FD')
+  y += 5.5
+
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9)
+  doc.setTextColor(30, 41, 59)
+  doc.text(`${typeLabel} Value`, safeLeft + 3, y)
+  doc.text(formatInrPdf(amount), safeRight - 3, y, { align: 'right' })
+  y += 5.5
+
+  doc.text('Paid using Cash', safeLeft + 3, y)
+  doc.setTextColor(22, 101, 52)
+  doc.text(formatInrPdf(cashOut), safeRight - 3, y, { align: 'right' })
+  y += 5.5
+
+  doc.setTextColor(30, 41, 59)
+  doc.text('Paid using Online', safeLeft + 3, y)
+  doc.setTextColor(3, 105, 161)
+  doc.text(formatInrPdf(onlineOut), safeRight - 3, y, { align: 'right' })
+  y += 5.5
+
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10.5)
+  doc.setTextColor(30, 64, 175)
+  doc.text('Balance', safeLeft + 3, y)
+  doc.text(formatInrPdf(balance), safeRight - 3, y, { align: 'right' })
+  y += 6.5
+
+  if (ex.note) {
+    doc.setTextColor(15, 23, 42)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9)
+    doc.text(`Notes: ${ex.note}`, safeLeft, y, { maxWidth: safeW })
+    y += 10
+  }
+
+  // Terms & Conditions block in PDF (rendered via Canvas to perfectly support Tamil unicode)
+  y += 2
+  doc.setDrawColor(226, 232, 240)
+  doc.line(safeLeft, y, safeRight, y)
+  y += 5
+
+  const canvas = document.createElement('canvas')
+  canvas.width = 1200
+  canvas.height = 280
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, 1200, 280)
+  ctx.textBaseline = 'top'
+
+  // Tamil Main Terms
+  ctx.fillStyle = '#1e293b'
+  ctx.font = '600 20px "Segoe UI", system-ui, -apple-system, sans-serif'
+  ctx.fillText('மேலே குறிப்பிட்டுள்ள விபரங்கள் அனைத்தும் சரியானவை மற்றும் இதில் குறிப்பிட்டுள்ள Mobile', 0, 0)
+  ctx.fillText('Net Work மற்றும் Sim Number கள் நான் உபயோகித்தவை. இதனால் ஏதேனும் சட்டப்பிரச்சனை', 0, 28)
+  ctx.fillText('கள் ஏற்படும் பட்சத்தில் அதற்கு முழு பொறுப்பும் நானே ஏற்பேன்.', 0, 56)
+
+  // English Main Terms
+  ctx.fillStyle = '#475569'
+  ctx.font = 'italic 18px "Segoe UI", system-ui, -apple-system, sans-serif'
+  ctx.fillText('(All the details mentioned above are correct and the Mobile Network and Sim Numbers used on this device were mine.', 0, 94)
+  ctx.fillText('I take full responsibility for any legal issues that may arise.)', 0, 118)
+
+  // Tamil Note
+  ctx.fillStyle = '#b91c1c'
+  ctx.font = 'bold 20px "Segoe UI", system-ui, -apple-system, sans-serif'
+  ctx.fillText('குறிப்பு: விற்கப்பட்ட பழைய மொபைல்கள் திரும்ப வாங்கப்பட மாட்டாது.', 0, 160)
+
+  // English Note
+  ctx.fillStyle = '#b91c1c'
+  ctx.font = 'italic 18px "Segoe UI", system-ui, -apple-system, sans-serif'
+  ctx.fillText('(Note: Exchanged or sold old mobile devices will not be taken back under any circumstances.)', 0, 188)
+
+  try {
+    const termsImg = canvas.toDataURL('image/png')
+    const imgH = safeW * (280 / 1200)
+    doc.addImage(termsImg, 'PNG', safeLeft, y, safeW, imgH)
+    y += imgH + 5
+  } catch (err) {
+    // Fallback if canvas fails
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.setTextColor(71, 85, 105)
+    doc.text('Terms & Conditions (Tamil text available on printed invoice):', safeLeft, y)
+    y += 4
+    doc.text('1. All details mentioned above are correct and Sim Numbers used were mine. I take full responsibility for legal issues.', safeLeft, y)
+    y += 4
+    doc.text('2. Note: Exchanged/sold old mobile devices will not be taken back under any circumstances.', safeLeft, y)
+    y += 8
+  }
+
+  const footerY = cardY + cardH - 22
+  doc.setDrawColor(216, 226, 239)
+  doc.line(safeLeft, footerY - 3, safeRight, footerY - 3)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(8.5)
+  doc.setTextColor(71, 85, 105)
+  doc.text('Authorized Signature: ________________________________', safeLeft, footerY)
+  doc.text('Customer Signature: ________________________________', safeLeft, footerY + 8)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7.5)
+  doc.setTextColor(148, 163, 184)
+  doc.text(`Generated by ${SHOP} | ${dateStr}`, safeRight, footerY + 14, { align: 'right' })
+
+  doc.save(`Exchange-${ex.id || 'receipt'}.pdf`)
 }

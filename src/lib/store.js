@@ -162,6 +162,36 @@ function migrateState(data) {
   if (!Array.isArray(next.serviceIncomes)) {
     next = { ...next, serviceIncomes: [] }
   }
+  if (!Array.isArray(next.exchanges)) {
+    next = { ...next, exchanges: [] }
+  }
+  // Ensure the 'Exchanges' expense category exists in persisted state
+  if (Array.isArray(next.expenseCategories) && !next.expenseCategories.find((c) => c.id === 'excat_exchange')) {
+    const maxOrder = Math.max(4, ...next.expenseCategories.map((c) => c.sortOrder ?? 0))
+    next = {
+      ...next,
+      expenseCategories: [...next.expenseCategories, { id: 'excat_exchange', name: 'Exchanges', sortOrder: maxOrder + 1, active: true }],
+    }
+  }
+  // Re-categorize existing expense records linked to exchange records and strip IMEI numbers from notes
+  if (Array.isArray(next.exchanges) && Array.isArray(next.expenses)) {
+    const exchangeExpenseIds = new Set(next.exchanges.map((x) => x.expenseId).filter(Boolean))
+    if (exchangeExpenseIds.size > 0) {
+      next = {
+        ...next,
+        expenses: next.expenses.map((e) => {
+          if (exchangeExpenseIds.has(e.id)) {
+            return {
+              ...e,
+              categoryId: 'excat_exchange',
+              note: (e.note || '').replace(/\s*IMEI:.*$/gi, '').trim()
+            }
+          }
+          return e
+        }),
+      }
+    }
+  }
   if (next.openBalance == null || !Number.isFinite(Number(next.openBalance))) {
     next = { ...next, openBalance: 0 }
   } else {
@@ -177,6 +207,9 @@ function migrateState(data) {
   }
   next = migrateLegacyExpensePayments(next)
   next = migrateCashOnlineFields(next)
+  if (!next.dailyOpenBalances || typeof next.dailyOpenBalances !== 'object') {
+    next = { ...next, dailyOpenBalances: {} }
+  }
   if (Array.isArray(next.serviceIncomes) && next.serviceIncomes.length === 0 && !next._serviceSampleV1) {
     next = {
       ...next,
@@ -263,6 +296,7 @@ function defaultMigratedExpenseCategories() {
     { id: 'excat_util', name: 'Utilities', sortOrder: 1, active: true },
     { id: 'excat_staff', name: 'Staff & payroll', sortOrder: 2, active: true },
     { id: 'excat_mkt', name: 'Marketing', sortOrder: 3, active: true },
+    { id: 'excat_exchange', name: 'Exchanges', sortOrder: 5, active: true },
   ]
 }
 
@@ -420,7 +454,7 @@ function buildSeed() {
       stockLow: false,
       active: true,
       supplierId: 'sup_3',
-      phoneCondition: 'second_hand',
+      phoneCondition: 'new',
     },
     {
       id: 'pr_4',
@@ -720,6 +754,7 @@ function buildSeed() {
     { id: 'excat_staff', name: 'Staff & payroll', sortOrder: 2, active: true },
     { id: 'excat_mkt', name: 'Marketing', sortOrder: 3, active: true },
     { id: 'excat_misc', name: 'Miscellaneous', sortOrder: 4, active: true },
+    { id: 'excat_exchange', name: 'Exchanges', sortOrder: 5, active: true },
   ]
 
   const expenses = [
@@ -1805,15 +1840,13 @@ function capCashOnlineToTotal(cash, online, amount) {
 }
 
 /**
- * Exact billing-style mobile sale entry (multi-line + GST/discount/exchange + upfront+EMI model).
+ * Exact billing-style mobile sale entry (multi-line + GST/discount + upfront+EMI model).
  * Mirrors mobile app semantics while storing into admin transactions ledger.
  */
 export function createMobileBillingTransaction({
   lines,
   discountAmount = 0,
   gstRate = 18,
-  exchangeCredit = 0,
-  exchangeDetailsJson = '',
   paidCash = 0,
   paidOnline = 0,
   paidEmi = 0,
@@ -1846,8 +1879,7 @@ export function createMobileBillingTransaction({
   const totalBeforeDiscount = subtotal + gstAmount
   const discount = Math.max(0, Math.min(clampNonNegativeInt(discountAmount), totalBeforeDiscount))
   const netAfterDiscount = totalBeforeDiscount - discount
-  const exchange = Math.max(0, Math.min(clampNonNegativeInt(exchangeCredit), netAfterDiscount))
-  const grandTotal = Math.max(0, netAfterDiscount - exchange)
+  const grandTotal = Math.max(0, netAfterDiscount)
 
   let cash = clampNonNegativeInt(paidCash)
   let online = clampNonNegativeInt(paidOnline)
@@ -1884,7 +1916,6 @@ export function createMobileBillingTransaction({
     gstRate: rate,
     gstAmount,
     discountAmount: discount,
-    exchangeCredit: exchange,
     grandTotal,
     cogs: 0,
     expense: 0,
@@ -1897,7 +1928,6 @@ export function createMobileBillingTransaction({
     customerPhone: customerPhone != null ? String(customerPhone).replace(/\D/g, '').slice(0, 15) : '',
     customerAddress: customerAddress != null ? String(customerAddress).trim() : '',
     invoiceLinesJson: JSON.stringify(normalized),
-    exchangeDetailsJson: typeof exchangeDetailsJson === 'string' ? exchangeDetailsJson : '',
     billCategory: String(billCategory || '').trim() || 'Mobile & accessories',
   }
 
@@ -2084,7 +2114,7 @@ function saleBalanceDetailSubtitle(categoryId, phoneCondition, categoryById) {
   const bits = []
   if (name) bits.push(name)
   if (categoryId === CAT_PHONES) {
-    bits.push(phoneCondition === 'second_hand' ? 'Second-hand mobile' : 'New mobile')
+    bits.push('Mobile')
   }
   return bits.length ? bits.join(' · ') : null
 }
@@ -2180,8 +2210,7 @@ export function dashboardSalesBreakdown(fromIsoDate, toIsoDate) {
   const { productById } = rebuildIndexes()
   const txs = transactionsInRange(fromIsoDate, toIsoDate)
   let accessoriesSales = 0
-  let newMobilesSales = 0
-  let secondHandMobilesSales = 0
+  let mobilesSales = 0
 
   for (const t of txs) {
     if (t.kind === 'mobile_accessory' && t.invoiceLinesJson) {
@@ -2195,27 +2224,24 @@ export function dashboardSalesBreakdown(fromIsoDate, toIsoDate) {
       for (const line of lines) {
         const amt = invoiceLineSubtotal(line)
         const cat = typeof line.categoryId === 'string' ? line.categoryId.trim() : ''
-        const cond = line.phoneCondition === 'second_hand' ? 'second_hand' : 'new'
         if (cat === CAT_ACCESSORIES) accessoriesSales += amt
-        else if (cat === CAT_PHONES) {
-          if (cond === 'second_hand') secondHandMobilesSales += amt
-          else newMobilesSales += amt
-        } else {
-          newMobilesSales += amt
-        }
+        else if (cat === CAT_PHONES) mobilesSales += amt
+        else mobilesSales += amt
       }
       continue
     }
     const pid = t.productId
-    if (!pid) continue
+    if (!pid) {
+      const rev = Math.round(Number(t.revenue)) || 0
+      if (t.kind === 'new_phone' || t.kind === 'second_hand_phone') mobilesSales += rev
+      else if (t.kind === 'accessories') accessoriesSales += rev
+      continue
+    }
     const p = productById[pid]
     if (!p) continue
     const rev = Math.round(Number(t.revenue)) || 0
     if (p.categoryId === CAT_ACCESSORIES) accessoriesSales += rev
-    else if (p.categoryId === CAT_PHONES) {
-      if (p.phoneCondition === 'second_hand') secondHandMobilesSales += rev
-      else newMobilesSales += rev
-    }
+    else if (p.categoryId === CAT_PHONES) mobilesSales += rev
   }
 
   const base = dashboardMetrics(fromIsoDate, toIsoDate)
@@ -2223,8 +2249,7 @@ export function dashboardSalesBreakdown(fromIsoDate, toIsoDate) {
   return {
     ...base,
     accessoriesSales,
-    newMobilesSales,
-    secondHandMobilesSales,
+    mobilesSales,
     expensesTotal,
     overallProfitAfterExpenses: base.netAfterAll,
   }
@@ -2344,14 +2369,43 @@ export function dashboardDetailedBalanceSheet(fromIsoDate, toIsoDate) {
   return { saleLines, serviceLines, expenseLines }
 }
 
-export function getOpenBalance() {
+export function getOpenBalance(dateStr) {
+  if (!dateStr) return Math.round(Number(state.openBalance)) || 0
+  
+  if (state.dailyOpenBalances && state.dailyOpenBalances[dateStr] != null) {
+    return Math.round(Number(state.dailyOpenBalances[dateStr]))
+  }
+  
+  if (state.dailyOpenBalances) {
+    const dates = Object.keys(state.dailyOpenBalances).sort()
+    let closest = null
+    for (const d of dates) {
+      if (d < dateStr) {
+        closest = d
+      } else {
+        break
+      }
+    }
+    if (closest) {
+      return Math.round(Number(state.dailyOpenBalances[closest]))
+    }
+  }
+
   return Math.round(Number(state.openBalance)) || 0
 }
 
-export function setOpenBalance(amount) {
+export function setOpenBalance(amount, dateStr) {
   const n = Math.round(Number(amount))
   if (!Number.isFinite(n)) return
-  state = { ...state, openBalance: n }
+  if (dateStr) {
+    state = { 
+      ...state, 
+      dailyOpenBalances: { ...(state.dailyOpenBalances || {}), [dateStr]: n },
+      openBalance: n
+    }
+  } else {
+    state = { ...state, openBalance: n }
+  }
   persist()
   pushActivity({
     user: currentActor(),
@@ -2975,4 +3029,175 @@ export function recordExpensePayment({ expenseId, amount, at, note, cashOut, onl
     summary: `Expense payment ${payAmt} INR (cash ${c}, online ${o})${cat ? ` — ${cat.name}` : ''}`,
   })
   return row
+}
+
+// ─── EXCHANGE CRUD ─────────────────────────────────────────────────────────────
+
+export function listExchanges(s) {
+  const st = s || state
+  const rows = Array.isArray(st.exchanges) ? st.exchanges : []
+  return [...rows].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+}
+
+export function getExchange(id) {
+  const rows = Array.isArray(state.exchanges) ? state.exchanges : []
+  return rows.find((x) => x.id === id) || null
+}
+
+export function createExchange(payload) {
+  const id = createId('exch')
+  const typeLabel = payload.isExchange ? 'Exchange' : 'Buy old device'
+  const details = [
+    payload.deviceDetails,
+    payload.deviceColor ? `(${payload.deviceColor})` : '',
+  ].filter(Boolean).join(' ')
+  const note = `${typeLabel}: ${details}`
+  const amt = Math.round(Number(payload.amount) || 0)
+  const cashOut = payload.isExchange ? 0 : Math.round(Number(payload.cashOut) || 0)
+  const onlineOut = payload.isExchange ? 0 : Math.round(Number(payload.onlineOut) || 0)
+  const totalPaid = cashOut + onlineOut
+
+  const expId = createId('exp')
+  const expRow = {
+    id: expId,
+    categoryId: 'excat_exchange',
+    amount: amt,
+    note,
+    at: new Date().toISOString(),
+    paid: payload.isExchange ? true : (totalPaid >= amt),
+    paidAt: (payload.isExchange || totalPaid >= amt) ? new Date().toISOString() : null,
+    paymentMethod: payload.isExchange ? 'Exchange' : (cashOut > 0 && onlineOut > 0 ? 'Cash + Online' : cashOut > 0 ? 'Cash' : onlineOut > 0 ? 'Online' : ''),
+    supplierId: '',
+    cashOut: payload.isExchange ? 0 : cashOut,
+    onlineOut: payload.isExchange ? 0 : onlineOut,
+  }
+
+  // Resolve device images — support array (new) or legacy single image
+  const deviceImages = Array.isArray(payload.deviceImages) && payload.deviceImages.length > 0
+    ? payload.deviceImages
+    : payload.deviceImageData ? [payload.deviceImageData] : []
+
+  const exchRow = {
+    id,
+    at: new Date().toISOString(),
+    expenseId: expId,
+    isExchange: payload.isExchange !== false,
+    customerName: String(payload.customerName || '').trim(),
+    customerPhone: String(payload.customerPhone || '').trim(),
+    customerAddress: String(payload.customerAddress || '').trim(),
+    workingStatus: String(payload.workingStatus || '').trim(),
+    deviceDetails: String(payload.deviceDetails || '').trim(),
+    deviceColor: String(payload.deviceColor || '').trim(),
+    imei1: String(payload.imei1 || '').trim(),
+    imei2: String(payload.imei2 || '').trim(),
+    amount: amt,
+    cashOut,
+    onlineOut,
+    note: String(payload.note || '').trim(),
+    idProofType: payload.idProofType || 'aadhar',
+    customerImageData: payload.customerImageData || null,
+    idProofImageData: payload.idProofImageData || null,
+    deviceImages,
+    // legacy compat: keep first image in deviceImageData too
+    deviceImageData: deviceImages[0] || null,
+  }
+
+  state = {
+    ...state,
+    exchanges: [...(Array.isArray(state.exchanges) ? state.exchanges : []), exchRow],
+    expenses: [...state.expenses, expRow],
+  }
+
+  // Create expense payment record if any amount was paid (to reduce shop balance)
+  if (!payload.isExchange && totalPaid > 0) {
+    const payRow = {
+      id: createId('epay'),
+      expenseId: expId,
+      amount: totalPaid,
+      cashOut,
+      onlineOut,
+      note: `Paid to customer for old device`,
+      at: new Date().toISOString(),
+    }
+    state = { ...state, expensePayments: [...state.expensePayments, payRow] }
+    syncExpenseFromPayments(expId)
+  }
+
+  persist()
+  pushActivity({
+    user: currentActor(),
+    action: 'create',
+    entity: 'exchange',
+    entityId: id,
+    summary: `${typeLabel}: ${payload.deviceDetails} — ${amt} INR${totalPaid > 0 ? ` (paid ${totalPaid})` : ''}`,
+  })
+  return exchRow
+}
+
+export function updateExchange(payload) {
+  const exchanges = Array.isArray(state.exchanges) ? state.exchanges : []
+  const existing = exchanges.find((x) => x.id === payload.id)
+  if (!existing) throw new Error('Exchange record not found')
+
+  // Resolve device images
+  const deviceImages = Array.isArray(payload.deviceImages) && payload.deviceImages.length > 0
+    ? payload.deviceImages
+    : payload.deviceImageData ? [payload.deviceImageData] : (existing.deviceImages || [])
+
+  const updated = {
+    ...existing,
+    ...payload,
+    id: existing.id,
+    at: existing.at,
+    expenseId: existing.expenseId,
+    deviceImages,
+    deviceImageData: deviceImages[0] || null,
+  }
+
+  const typeLabel = updated.isExchange ? 'Exchange' : 'Buy old device'
+  const details = [
+    updated.deviceDetails,
+    updated.deviceColor ? `(${updated.deviceColor})` : '',
+  ].filter(Boolean).join(' ')
+  const note = `${typeLabel}: ${details}`
+  const amt = Math.round(Number(updated.amount) || 0)
+  const cashOut = updated.isExchange ? 0 : Math.round(Number(updated.cashOut) || 0)
+  const onlineOut = updated.isExchange ? 0 : Math.round(Number(updated.onlineOut) || 0)
+
+  state = {
+    ...state,
+    exchanges: state.exchanges.map((x) => (x.id === payload.id ? { ...updated, cashOut, onlineOut } : x)),
+    expenses: state.expenses.map((e) => {
+      if (e.id !== existing.expenseId) return e
+      return { ...e, amount: amt, note, cashOut, onlineOut }
+    }),
+  }
+  persist()
+  pushActivity({
+    user: currentActor(),
+    action: 'update',
+    entity: 'exchange',
+    entityId: payload.id,
+    summary: `Updated ${typeLabel}: ${updated.deviceDetails}`,
+  })
+}
+
+export function deleteExchange(id) {
+  const exchanges = Array.isArray(state.exchanges) ? state.exchanges : []
+  const ex = exchanges.find((x) => x.id === id)
+  if (!ex) throw new Error('Exchange record not found')
+  state = {
+    ...state,
+    exchanges: state.exchanges.filter((x) => x.id !== id),
+    expenses: state.expenses.filter((e) => e.id !== ex.expenseId),
+    expensePayments: state.expensePayments.filter((p) => p.expenseId !== ex.expenseId),
+  }
+  persist()
+  pushActivity({
+    user: currentActor(),
+    action: 'delete',
+    entity: 'exchange',
+    entityId: id,
+    summary: `Deleted exchange: ${ex.deviceDetails || id}`,
+  })
 }

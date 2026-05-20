@@ -4,7 +4,7 @@ import { DATE_RANGE_PRESETS, resolvePresetRange } from '../lib/dateRange'
 
 const DateRangeContext = createContext(null)
 
-const LS_KEY = 'mobile_shop_admin_date_range_v1'
+const LS_KEY = 'mobile_shop_admin_date_range_v2'
 
 function loadSaved() {
   try {
@@ -18,7 +18,7 @@ function loadSaved() {
 
 export function DateRangeProvider({ children }) {
   const saved = loadSaved()
-  const [presetId, setPresetId] = useState(saved?.presetId || 'last30')
+  const [presetId, setPresetId] = useState(saved?.presetId || 'today')
   const [customFrom, setCustomFrom] = useState(saved?.customFrom || '')
   const [customTo, setCustomTo] = useState(saved?.customTo || '')
 

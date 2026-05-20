@@ -43,7 +43,7 @@ export function NewMobileBill() {
   const draft = draftRow?.data || null
   const categories = useMemo(() => {
     void snap
-    return listCategories({ status: 'active' })
+    return listCategories({ status: 'active' }).filter(c => c.name.toLowerCase() !== 'accessories')
   }, [snap])
   const brands = useMemo(() => {
     void snap
@@ -63,12 +63,6 @@ export function NewMobileBill() {
   const [customerAddress, setCustomerAddress] = useState(draft?.customerAddress ?? '')
   const [discount, setDiscount] = useState(draft?.discount ?? '0')
   const [initial, setInitial] = useState(draft?.initial ?? '0')
-  const [exchange, setExchange] = useState(draft?.exchange ?? '0')
-  const [exchangeMode, setExchangeMode] = useState(Boolean(draft?.exchangeMode))
-  const [exchangeDevice, setExchangeDevice] = useState(draft?.exchangeDevice ?? '')
-  const [exchangeImei, setExchangeImei] = useState(draft?.exchangeImei ?? '')
-  const [exchangeCondition, setExchangeCondition] = useState(draft?.exchangeCondition ?? 'Good')
-  const [exchangeNotes, setExchangeNotes] = useState(draft?.exchangeNotes ?? '')
   const [cash, setCash] = useState(draft?.cash ?? '0')
   const [online, setOnline] = useState(draft?.online ?? '0')
   const [emi, setEmi] = useState(draft?.emi ?? '0')
@@ -81,7 +75,7 @@ export function NewMobileBill() {
   const [lineName, setLineName] = useState(draft?.lineName ?? '')
   const [lineQty, setLineQty] = useState(draft?.lineQty ?? '1')
   const [linePrice, setLinePrice] = useState(draft?.linePrice ?? '')
-  const [linePhoneCondition, setLinePhoneCondition] = useState(draft?.linePhoneCondition === 'second_hand' ? 'second_hand' : 'new')
+  const [linePhoneCondition, setLinePhoneCondition] = useState('new')
   const [lineSourceTab, setLineSourceTab] = useState(draft?.lineSourceTab === 'near_shop' ? 'near_shop' : 'myself')
   const [manualCategory, setManualCategory] = useState(draft?.manualCategory ?? '')
   const [manualBrand, setManualBrand] = useState(draft?.manualBrand ?? '')
@@ -131,8 +125,7 @@ export function NewMobileBill() {
   const totalBeforeDiscount = subtotal + gstAmount
   const discountApplied = Math.max(0, Math.min(parseAmt(discount), totalBeforeDiscount))
   const afterDiscount = totalBeforeDiscount - discountApplied
-  const exchangeApplied = exchangeMode ? Math.max(0, Math.min(parseAmt(exchange), afterDiscount)) : 0
-  const grandTotal = Math.max(0, afterDiscount - exchangeApplied)
+  const grandTotal = Math.max(0, afterDiscount)
   const cashAmt = parseAmt(cash)
   const onlineAmt = parseAmt(online)
   const emiAmt = parseAmt(emi)
@@ -151,7 +144,7 @@ export function NewMobileBill() {
     setLineName(p.name)
     setLinePrice(String(Math.round(Number(p.sellingPrice) || 0)))
     setLineSupplierId(p.supplierId || '')
-    setLinePhoneCondition(p.phoneCondition === 'second_hand' ? 'second_hand' : 'new')
+    setLinePhoneCondition('new')
     setLineColor(p.color || '')
     setLineImei1(p.imei1 || '')
     setLineImei2(p.imei2 || '')
@@ -206,8 +199,7 @@ export function NewMobileBill() {
     const categoryId = sourceIsNearShop ? nearCategoryId : lineCatId || ''
     let phoneCondition = 'new'
     if (categoryId === 'cat_phones') {
-      if (picked) phoneCondition = picked.phoneCondition === 'second_hand' ? 'second_hand' : 'new'
-      else phoneCondition = linePhoneCondition === 'second_hand' ? 'second_hand' : 'new'
+      phoneCondition = 'new'
     }
     setLines((x) => [
       ...x,
@@ -243,12 +235,6 @@ export function NewMobileBill() {
       customerAddress,
       discount,
       initial,
-      exchange,
-      exchangeMode,
-      exchangeDevice,
-      exchangeImei,
-      exchangeCondition,
-      exchangeNotes,
       cash,
       online,
       emi,
@@ -286,17 +272,7 @@ export function NewMobileBill() {
   async function onSave() {
     setBusy(true)
     try {
-      const resolvedInitial = initialAmt > 0 ? initialAmt : cashAmt + onlineAmt
       const resolvedEmi = emiAmt
-      const imeiDigits = exchangeImei.replace(/\D/g, '')
-      const exchangeDetailsJson = exchangeMode
-        ? JSON.stringify({
-            deviceDescription: exchangeDevice.trim() || '—',
-            imei: imeiDigits.length === 15 ? exchangeImei.trim() : null,
-            condition: exchangeCondition,
-            notes: exchangeNotes.trim() || null,
-          })
-        : ''
       createMobileBillingTransaction({
         lines: lines.map((l) => ({
           productId: l.productId,
@@ -311,12 +287,10 @@ export function NewMobileBill() {
         })),
         discountAmount: parseAmt(discount),
         gstRate: 18,
-        exchangeCredit: exchangeMode ? parseAmt(exchange) : 0,
-        exchangeDetailsJson,
         paidCash: cashAmt,
         paidOnline: onlineAmt,
         paidEmi: resolvedEmi,
-        paidInitial: resolvedInitial,
+        paidInitial: initialAmt,
         customerName,
         customerPhone,
         customerAddress,
@@ -347,7 +321,7 @@ export function NewMobileBill() {
         }
       />
 
-      <SectionCard eyebrow="Billing" title="New sales bill" description="Matches Flutter mobile-bill inputs with exchange + initial/EMI model.">
+      <SectionCard eyebrow="Billing" title="New sales bill" description="Matches Flutter mobile-bill inputs with initial/EMI model.">
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
@@ -448,32 +422,34 @@ export function NewMobileBill() {
                       <option value={ADD_BRAND}>+ Add new brand…</option>
                     </select>
                   </label>
-                  <label className="block sm:col-span-2 lg:col-span-1">
-                    <span className="app-label">Supplier</span>
-                    <select
-                      key={`sk-sup-${selectKeySup}`}
-                      className="app-input"
-                      value={lineSupplierId}
-                      onChange={(e) => {
-                        const v = e.target.value
-                        if (v === ADD_SUP) {
-                          setQuickAdd('supplier')
-                          setQuickAddName('')
-                          setSelectKeySup((k) => k + 1)
-                          return
-                        }
-                        setLineSupplierId(v)
-                      }}
-                    >
-                      <option value="">None</option>
-                      {suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                      <option value={ADD_SUP}>+ Add new supplier…</option>
-                    </select>
-                  </label>
+                  {lineSourceTab !== 'myself' && (
+                    <label className="block sm:col-span-2 lg:col-span-1">
+                      <span className="app-label">Supplier</span>
+                      <select
+                        key={`sk-sup-${selectKeySup}`}
+                        className="app-input"
+                        value={lineSupplierId}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          if (v === ADD_SUP) {
+                            setQuickAdd('supplier')
+                            setQuickAddName('')
+                            setSelectKeySup((k) => k + 1)
+                            return
+                          }
+                          setLineSupplierId(v)
+                        }}
+                      >
+                        <option value="">None</option>
+                        {suppliers.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                        <option value={ADD_SUP}>+ Add new supplier…</option>
+                      </select>
+                    </label>
+                  )}
                 </div>
                 <label className="block">
                   <span className="app-label">Product</span>
@@ -526,7 +502,6 @@ export function NewMobileBill() {
                     disabled={Boolean(lineProductId)}
                   >
                     <option value="new">New</option>
-                    <option value="second_hand">Second hand</option>
                   </select>
                 </label>
               ) : null}
@@ -621,10 +596,6 @@ export function NewMobileBill() {
               <span className="app-label">Discount</span>
               <input className="app-input" value={discount} onChange={(e) => setDiscount(e.target.value)} />
             </label>
-            <label className="flex items-end gap-2 rounded-lg border border-white/50 bg-white/30 px-3 py-2">
-              <input type="checkbox" checked={exchangeMode} onChange={(e) => setExchangeMode(e.target.checked)} />
-              <span className="text-sm font-semibold text-ink">Enable exchange</span>
-            </label>
             <div className="rounded-lg border border-white/50 bg-white/30 px-3 py-2">
               <div className="text-xs text-muted">Grand total</div>
               <div className="font-bold tabular-nums text-ink">{formatInr(grandTotal)}</div>
@@ -644,36 +615,7 @@ export function NewMobileBill() {
               <div className="font-bold tabular-nums text-ink">{formatInr(totalBeforeDiscount)}</div>
             </div>
           </div>
-          {exchangeMode ? (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-              <label className="block lg:col-span-2">
-                <span className="app-label">Old device (brand / model)</span>
-                <input className="app-input" value={exchangeDevice} onChange={(e) => setExchangeDevice(e.target.value)} />
-              </label>
-              <label className="block">
-                <span className="app-label">IMEI (optional)</span>
-                <input className="app-input" value={exchangeImei} onChange={(e) => setExchangeImei(e.target.value)} />
-              </label>
-              <label className="block">
-                <span className="app-label">Condition</span>
-                <select className="app-input" value={exchangeCondition} onChange={(e) => setExchangeCondition(e.target.value)}>
-                  <option value="Excellent">Excellent</option>
-                  <option value="Good">Good</option>
-                  <option value="Fair">Fair</option>
-                  <option value="Poor">Poor</option>
-                  <option value="Not working">Not working</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="app-label">Exchange credit</span>
-                <input className="app-input" value={exchange} onChange={(e) => setExchange(e.target.value)} />
-              </label>
-              <label className="block sm:col-span-2 lg:col-span-5">
-                <span className="app-label">Exchange notes</span>
-                <input className="app-input" value={exchangeNotes} onChange={(e) => setExchangeNotes(e.target.value)} />
-              </label>
-            </div>
-          ) : null}
+
 
           <div className="grid gap-3 sm:grid-cols-4">
             <label className="block">
